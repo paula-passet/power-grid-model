@@ -15,6 +15,29 @@ glossary of the terminology used within the power grid model knowledge base.
 ```{contents}
 ```
 
+## Conventions
+
+### Slack bus (PGM internal)
+
+PGM does not have the common notion of a slack bus in the sense of an ideal source, both for computational and
+ambiguity reasons when there are multiple sources in the grid.
+However, it is still useful to select a slack bus to fix the otherwise ambiguous complex phase.
+
+In PGM, slack buses are selected as follows.
+
+1. [Source](../user_manual/components.md#source) nodes are slack buses.
+2. If there are multiple isolated islands, each island's source is selected as the slack bus.
+3. If there are multiple sources within an isolated island, it is
+   [implementation-defined](../advanced_documentation/terminology.md#implementation-defined) which source node is
+   selected as the slack bus.
+   The simplest choice is to select the first-occuring source in the input data, but note that this behavior may change
+   over time.
+
+```{note}
+The slack bus used by PGM internally differs from the slack bus in the sense of an ideal source.
+For documentation on ideal source modeling, please refer to [its documentation](../user_manual/non-native-components.md#ideal-source).
+```
+
 ## Programming terminology
 
 ### Bug
@@ -198,7 +221,10 @@ Please always double-check that the data is valid before reporting an issue, e.g
 Please also check whether your input data is correctly created and contains no obvious errors like sensors that are
 marked as measuring a node while, in fact, they are actually measuring branch flow.
 
-Other examples of non-spurious edge cases are cases in which the power grid model reports a `NotObservableError`.
+Other examples of non-spurious edge cases are:
+
+* Cases in which the power grid model reports a `NotObservableError`;
+* Cases in which a `PowerGridError` is thrown that wraps a `bad_alloc` (running out of available contiguous memory).
 
 #### Spurious edge cases
 

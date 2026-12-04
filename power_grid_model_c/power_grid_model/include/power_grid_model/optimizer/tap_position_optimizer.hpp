@@ -16,6 +16,7 @@
 #include "../component/branch.hpp"
 #include "../component/branch3.hpp"
 #include "../component/component.hpp"
+#include "../component/edge.hpp"
 #include "../component/line.hpp"
 #include "../component/link.hpp"
 #include "../component/node.hpp"
@@ -31,12 +32,12 @@
 #include "../main_core/state_queries.hpp"
 
 #include <boost/graph/compressed_sparse_row_graph.hpp>
-
-#include <algorithm>
-#include <array>
 #include <boost/graph/graph_selectors.hpp>
 #include <boost/graph/iteration_macros.hpp>
 #include <boost/pending/property.hpp>
+
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <compare>
 #include <concepts>
@@ -233,7 +234,7 @@ constexpr void add_edge(main_core::MainModelState<ComponentContainer> const& sta
     }
 }
 
-template <std::derived_from<Branch> Component, class ComponentContainer>
+template <std::derived_from<Edge> Component, class ComponentContainer>
     requires main_core::model_component_state_c<main_core::MainModelState, ComponentContainer, Component> &&
              (!transformer_c<Component>)
 constexpr void add_edge(main_core::MainModelState<ComponentContainer> const& state,
@@ -274,9 +275,9 @@ inline auto retrieve_regulator_info(State const& state) -> RegulatedObjects {
     return regulated_objects;
 }
 
-template <typename F> inline void for_all_vertices(TransformerGraph const& graph, F&& func) {
+inline void for_all_vertices(TransformerGraph const& graph, functor_c auto func) {
     BGL_FORALL_VERTICES(v, graph, TransformerGraph) { func(v); }
-    capturing::into_the_void(std::forward<F>(func));
+    capturing::into_the_void(func);
 }
 
 template <main_core::main_model_state_c State>
@@ -400,7 +401,7 @@ inline auto get_edge_weights(TransformerGraph const& graph) -> TrafoGraphEdgePro
             }
             error_msg << trafo_ids_invalid_reg_side[i];
         }
-        throw AutomaticTapInputError(error_msg.str());
+        throw AutomaticTapCalculationError{error_msg.str()};
     }
 
     return result;
@@ -536,7 +537,7 @@ template <transformer_c... TransformerTypes> struct TapRegulatorRef {
 
 template <typename State>
     requires common::component_container_c<typename State::ComponentContainer, TransformerTapRegulator>
-TransformerTapRegulator const& find_regulator(State const& state, ID regulated_object) {
+inline TransformerTapRegulator const& find_regulator(State const& state, ID regulated_object) {
     auto const regulators = main_core::get_component_citer<TransformerTapRegulator>(state.components);
 
     auto result_it = std::ranges::find_if(regulators, [regulated_object](auto const& regulator) {
@@ -561,10 +562,10 @@ template <typename T, typename... Ts> struct transformer_types_s<std::tuple<T, T
                            typename transformer_types_s<std::tuple<Ts...>>::type>;
 };
 template <typename... Ts> struct transformer_types_s<std::tuple<std::tuple<Ts...>>> {
-    using type = typename transformer_types_s<std::tuple<Ts...>>::type;
+    using type = transformer_types_s<std::tuple<Ts...>>::type;
 };
 
-template <typename... Ts> using transformer_types_t = typename transformer_types_s<std::tuple<Ts...>>::type;
+template <typename... Ts> using transformer_types_t = transformer_types_s<std::tuple<Ts...>>::type;
 
 template <transformer_c... TransformerTypes, typename State>
     requires(common::component_container_c<typename State::ComponentContainer, TransformerTypes> && ...)
@@ -625,7 +626,7 @@ inline auto regulator_mapping(State const& state, RankedTransformerGroups const&
     return result;
 }
 
-template <std::derived_from<Branch> ComponentType, steady_state_solver_output_type SolverOutputType>
+template <std::derived_from<Edge> ComponentType, steady_state_solver_output_type SolverOutputType>
 inline auto i_pu(std::vector<SolverOutputType> const& solver_output, Idx2D const& math_id, ControlSide control_side) {
     using enum ControlSide;
 
@@ -637,7 +638,7 @@ inline auto i_pu(std::vector<SolverOutputType> const& solver_output, Idx2D const
     case to:
         return branch_output.i_t;
     default:
-        throw MissingCaseForEnumError{"adjust_transformer<Branch>", control_side};
+        throw BadInternalEnumValueError{"adjust_transformer<Branch>", control_side};
     }
 }
 
@@ -656,7 +657,7 @@ inline auto i_pu(std::vector<SolverOutputType> const& solver_output, Idx2DBranch
     case side_3:
         return branch_outputs[math_id.pos[2]].i_f;
     default:
-        throw MissingCaseForEnumError{"adjust_transformer<Branch3>", control_side};
+        throw BadInternalEnumValueError{"adjust_transformer<Branch3>", control_side};
     }
 }
 
@@ -677,7 +678,7 @@ template <transformer_c ComponentType, typename State, steady_state_solver_outpu
 inline auto u_pu(State const& state, std::vector<SolverOutputType> const& solver_output, Idx topology_index,
                  ControlSide control_side) {
     auto const controlled_node_idx = get_topo_node<ComponentType>(state, topology_index, control_side);
-    auto const node_math_id = get_math_id<Node>(state, controlled_node_idx);
+    auto const node_math_id = get_user_node_math_id(state, controlled_node_idx);
     return solver_output[node_math_id.group].u[node_math_id.pos];
 }
 
@@ -696,7 +697,7 @@ inline bool is_regulated_transformer_connected(TapRegulatorRef<RegulatedTypes...
                                                State const& state) {
     auto const controlled_node_idx = get_topo_node<ComponentType>(state, regulator.transformer.topology_index(),
                                                                   regulator.regulator.get().control_side());
-    return get_math_id<Node>(state, controlled_node_idx) != unregulated_idx;
+    return get_user_node_math_id(state, controlled_node_idx) != unregulated_idx;
 }
 
 struct VoltageBand {
@@ -784,7 +785,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
 
   private:
     std::vector<uint64_t> max_tap_ranges_per_rank;
-    using ComponentContainer = typename State::ComponentContainer;
+    using ComponentContainer = State::ComponentContainer;
     using RegulatedTransformer = TapRegulatorRef<TransformerTypes...>;
     using UpdateBuffer = std::tuple<std::vector<typename TransformerTypes::UpdateType>...>;
 
@@ -892,13 +893,21 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
         IntS search(bool prefer_higher_) const {
             // This logic is used to determine which of the middle points could be of interest
             // given strategy used in optimization:
-            // Since in BinarySearch we insist on absolute upper and lower bounds, we only need to
-            // find the corresponding mid point. std::midpoint returns always the lower mid point
+            // In BinarySearch we rely on upper and lower bounds to find the corresponding mid point.
+            // std::midpoint returns always the relative 'lower' mid point
             // if the range is of even length. This is why we need to adjust bounds accordingly.
             // Not because upper bound and lower bound might be reversed, which is not possible.
+            // In the case the optimization target is beyond the range, both boundaries should be
+            // considered, especially in the final iteration of the binary search.
             bool const prefer_higher = control_at_tap_side_ != prefer_higher_;
             auto const primary_bound = prefer_higher ? upper_bound_ : lower_bound_;
             auto const secondary_bound = prefer_higher ? lower_bound_ : upper_bound_;
+            auto const current_at_bound = current_ == primary_bound || current_ == secondary_bound;
+            bool const is_one_apart = std::abs(static_cast<int>(primary_bound) - secondary_bound) == 1;
+            // Handle edge case: 1 off and current already not satisfying
+            if (is_one_apart && current_at_bound) {
+                return current_ == primary_bound ? secondary_bound : primary_bound;
+            }
             return std::midpoint(primary_bound, secondary_bound);
         }
 
@@ -938,8 +947,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
         };
 
         if (tap_search && !is_supported(tap_search)) {
-            throw TapSearchStrategyIncompatibleError{
-                "Search method is incompatible with optimization strategy: ", strategy, tap_search.value()};
+            throw TapSearchStrategyIncompatibleError{"TapPositionOptimizerImpl", strategy, tap_search.value()};
         }
 
         if (!tap_search) {
@@ -955,7 +963,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
                 tap_search_ = SearchMethod::binary_search;
                 break;
             default:
-                throw MissingCaseForEnumError{"TapPositionOptimizer::TapPositionOptimizerImpl", strategy};
+                throw BadInternalEnumValueError{"TapPositionOptimizer::TapPositionOptimizerImpl", strategy};
             }
         } else {
             tap_search_ = tap_search.value();
@@ -1041,7 +1049,8 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
         }
 
         return {.solver_output = {std::move(solver_output)},
-                .optimizer_output = {std::move(transformer_tap_positions)}};
+                .optimizer_output = {std::move(transformer_tap_positions)},
+                .supernode_output = {}};
     }
 
     auto iterate_with_fallback(State const& state,
@@ -1111,13 +1120,13 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
         case SearchMethod::linear_search:
             return adjust_transformer_scan(regulator, state, solver_output, update_data);
         default:
-            throw MissingCaseForEnumError{"TapPositionOptimizer::adjust_transformer", search};
+            throw BadInternalEnumValueError{"TapPositionOptimizer::adjust_transformer", search};
         }
     }
 
     template <typename TransformerType, typename Regulator, typename State, typename ResultType>
     auto compute_node_state_and_param(Regulator const& regulator, State const& state, ResultType const& solver_output) {
-        using sym = typename ResultType::value_type::sym;
+        using sym = decode_symmetry_v<typename ResultType::value_type>;
 
         auto const param = regulator.regulator.get().template calc_param<sym>();
         auto const node_state =
@@ -1209,7 +1218,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
             // in other words, a same tap pos in a non equivalent situation means
             // the binary search cannot find a valid tap position
             // _tap_changed_ is an aggregated flag with _inevitable_run_, so we can not use it here
-            if (tap_pos == transformer.tap_pos() && cmp != 0 && !current_bs.get_end_of_bs()) {
+            if (tap_pos == transformer.tap_pos() && std::is_neq(cmp) && !current_bs.get_end_of_bs()) {
                 current_bs.rewind(tap_pos, transformer.tap_min(), transformer.tap_max());
                 throw MaxIterationReached{std::format(
                     "TapPositionOptimizer::binary_search: no valid tap position found between tap {} and tap {}",
@@ -1289,7 +1298,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
             regulate_transformers(min_voltage_pos, regulator_order);
             break;
         default:
-            throw MissingCaseForEnumError{"TapPositionOptimizer::pilot_run"s, strategy_};
+            throw BadInternalEnumValueError{"TapPositionOptimizer::pilot_run"s, strategy_};
         }
         if (tap_search_ == SearchMethod::binary_search) {
             update_binary_search(regulator_order);
@@ -1322,7 +1331,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
             regulate_transformers(decrement_voltage, regulator_order);
             break;
         default:
-            throw MissingCaseForEnumError{"TapPositionOptimizer::exploit_neighborhood"s, strategy_};
+            throw BadInternalEnumValueError{"TapPositionOptimizer::exploit_neighborhood"s, strategy_};
         }
     }
 
@@ -1333,7 +1342,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
         get<std::remove_cvref_t<decltype(transformer)>>(update_data).push_back(result);
     }
 
-    template <typename Func>
+    template <functor_c Func>
         requires((std::invocable<Func, TransformerTypes const&, bool> &&
                   std::same_as<std::invoke_result_t<Func, TransformerTypes const&, bool>, IntS>) &&
                  ...)
@@ -1404,7 +1413,7 @@ class TapPositionOptimizerImpl<std::tuple<TransformerTypes...>, StateCalculator,
     }
 
     static constexpr auto get_nan_update(auto const& component) {
-        using UpdateType = typename std::remove_cvref_t<decltype(component)>::UpdateType;
+        using UpdateType = std::remove_cvref_t<decltype(component)>::UpdateType;
         return UpdateType{};
     }
 

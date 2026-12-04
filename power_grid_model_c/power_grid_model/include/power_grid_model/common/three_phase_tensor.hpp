@@ -187,6 +187,16 @@ inline ComplexValue<asymmetric_t> piecewise_complex_value(T<Derived> const& x) {
 // piecewise factory construction for complex vector
 inline ComplexValue<asymmetric_t> piecewise_complex_value(ComplexValue<asymmetric_t> const& x) { return x; }
 
+// basic operations
+using Eigen::arg;
+using Eigen::conj;
+using Eigen::imag;
+using Eigen::real;
+using std::arg;
+using std::conj;
+using std::imag;
+using std::real;
+
 // abs
 template <std::floating_point Float> inline Float cabs(Float x) { return std::abs(x); }
 template <std::floating_point Float> inline Float abs2(Float x) { return x * x; }
@@ -335,8 +345,9 @@ inline void add_diag(Eigen::ArrayBase<DerivedA>& x, Eigen::ArrayBase<DerivedB> c
     x.matrix().diagonal() += y.matrix();
 }
 template <rk2_tensor DerivedA, column_vector DerivedB>
-inline void add_diag(Eigen::ArrayBase<DerivedA>&& x, Eigen::ArrayBase<DerivedB> const& y) {
-    std::move(x).matrix().diagonal() += y.matrix();
+// NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved)
+inline void add_diag(Eigen::ArrayBase<DerivedA>&& x, Eigen::ArrayBase<DerivedB> const& y) { // NOSONAR
+    x.matrix().diagonal() += y.matrix();
 }
 
 // zero tensor
@@ -394,6 +405,28 @@ inline auto any_zero(RealValue<asymmetric_t> const& value) { return (value == Re
 template <std::floating_point Float> constexpr auto all_zero(Float value) { return value == Float{0}; }
 inline auto all_zero(RealValue<asymmetric_t> const& value) { return (value == RealValue<asymmetric_t>{0.0}).all(); }
 
+// update boolean values
+//
+// return true if the current value was changed
+constexpr bool update_bool(bool new_value, bool& value) {
+    if (new_value == value) {
+        return false;
+    }
+    value = new_value;
+    return true;
+}
+// update boolean values (na_IntS-aware)
+//
+// the value is only updated when the update value is not nan
+//
+// return true if the current value was changed
+constexpr bool update_bool(IntS new_value, bool& value) {
+    if (new_value == na_IntS) {
+        return false;
+    }
+    assert(new_value == IntS{0} || new_value == IntS{1});
+    return update_bool(static_cast<bool>(new_value), value);
+}
 // update real values
 //
 // RealValue is only updated when the update value is not nan
@@ -405,20 +438,18 @@ inline auto all_zero(RealValue<asymmetric_t> const& value) { return (value == Re
 //
 // The function assumes that the current value is normalized and new value should be normalized with scalar
 template <symmetry_tag sym, class Proxy>
+// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
 inline void update_real_value(RealValue<sym> const& new_value, Proxy&& current_value, RealValue<symmetric_t> scalar) {
     if constexpr (is_symmetric_v<sym>) {
         if (!is_nan(new_value)) {
-            std::forward<Proxy>(current_value) = scalar * new_value;
-        } else {
-            capturing::into_the_void<Proxy>(std::forward<Proxy>(current_value));
+            current_value = scalar * new_value;
         }
     } else {
         for (size_t i = 0; i != 3; ++i) {
             if (!is_nan(new_value(i))) {
-                current_value(i) = scalar * new_value(i); // can't forward due to runtime element access
+                current_value(i) = scalar * new_value(i);
             }
         }
-        capturing::into_the_void<Proxy>(std::forward<Proxy>(current_value));
     }
 }
 
@@ -445,7 +476,7 @@ inline ComplexTensor<asymmetric_t> get_sym_matrix() {
 inline ComplexTensor<asymmetric_t> get_sym_matrix_inv() {
     ComplexTensor<asymmetric_t> m;
     m << 1.0, 1.0, 1.0, 1.0, a, a2, 1.0, a2, a;
-    m = m / 3.0;
+    m /= 3.0;
     return m;
 }
 

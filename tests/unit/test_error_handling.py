@@ -17,12 +17,15 @@ from power_grid_model.enum import (
     TapChangingStrategy,
 )
 from power_grid_model.errors import (
-    AutomaticTapInputError,
+    AutomaticTapCalculationError,
+    BadDataEnumValue,
+    BadRequestEnumValue,
     ConflictID,
     ConflictingAngleMeasurementType,
     ConflictVoltage,
     IDNotFound,
     IDWrongType,
+    InvalidArguments,
     InvalidBranch,
     InvalidBranch3,
     InvalidCalculationMethod,
@@ -30,7 +33,6 @@ from power_grid_model.errors import (
     InvalidRegulatedObject,
     InvalidTransformerClock,
     IterationDiverge,
-    MissingCaseForEnumError,
     NotObservableError,
 )
 
@@ -97,7 +99,7 @@ def test_handle_missing_case_for_enum_error():
     transformer_tap_regulator_input[AT.status] = [1]
     transformer_tap_regulator_input[AT.control_side] = [127]
 
-    with pytest.raises(MissingCaseForEnumError):
+    with pytest.raises(InvalidArguments):
         PowerGridModelWithExt(
             input_data={
                 CT.node: node_input,
@@ -108,7 +110,7 @@ def test_handle_missing_case_for_enum_error():
         )
 
 
-def test_handle_invalid_branch_error():
+def test_handle_branch_into_itself_is_valid():
     node_input = initialize_array(DatasetType.input, CT.node, 1)
     node_input[AT.id] = [0]
     node_input[AT.u_rated] = [0.0]
@@ -118,11 +120,10 @@ def test_handle_invalid_branch_error():
     line_input[AT.from_node] = [0]
     line_input[AT.to_node] = [0]
 
-    with pytest.raises(InvalidBranch):
-        PowerGridModel(input_data={CT.node: node_input, CT.line: line_input})
+    PowerGridModel(input_data={CT.node: node_input, CT.line: line_input})
 
 
-def test_handle_invalid_branch3_error():
+def test_handle_branch3_into_itself_is_valid():
     node_input = initialize_array(DatasetType.input, CT.node, 1)
     node_input[AT.id] = [0]
     node_input[AT.u_rated] = [0.0]
@@ -133,13 +134,12 @@ def test_handle_invalid_branch3_error():
     three_winding_transformer_input[AT.node_2] = [0]
     three_winding_transformer_input[AT.node_3] = [0]
 
-    with pytest.raises(InvalidBranch3):
-        PowerGridModel(
-            input_data={
-                CT.node: node_input,
-                CT.three_winding_transformer: three_winding_transformer_input,
-            }
-        )
+    PowerGridModel(
+        input_data={
+            CT.node: node_input,
+            CT.three_winding_transformer: three_winding_transformer_input,
+        }
+    )
 
 
 def test_handle_invalid_transformer_clock_error():
@@ -384,7 +384,7 @@ def test_transformer_tap_regulator_control_side_not_closer_to_source():
             CT.transformer_tap_regulator: transformer_tap_regulator_input,
         }
     )
-    with pytest.raises(AutomaticTapInputError):
+    with pytest.raises(AutomaticTapCalculationError):
         model.calculate_power_flow(tap_changing_strategy=TapChangingStrategy.min_voltage_tap, decode_error=True)
 
 
@@ -502,3 +502,36 @@ def test_handle_power_grid_dataset_error():
 @pytest.mark.skip(reason="TODO")
 def test_handle_power_grid_unreachable_error():
     pass
+
+
+def test_deprecated_invalid_branch_error():
+    with pytest.deprecated_call():
+        InvalidBranch()
+
+
+def test_deprecated_invalid_branch3_error():
+    with pytest.deprecated_call():
+        InvalidBranch3()
+
+
+def test_deprecated_automatic_tap_input_error_alias():
+    with pytest.deprecated_call(match="superseded by AutomaticTapCalculationError"):
+        from power_grid_model.errors import AutomaticTapInputError  # noqa: PLC0415
+
+    assert AutomaticTapInputError is AutomaticTapCalculationError
+
+    with pytest.deprecated_call():
+        from power_grid_model._core.errors import AutomaticTapInputError as CoreAutomaticTapInputError  # noqa: PLC0415
+
+    assert CoreAutomaticTapInputError is AutomaticTapCalculationError
+
+
+def test_deprecated_missing_case_for_enum_error():
+    with pytest.deprecated_call(match="superseded by BadRequestEnumValue and BadDataEnumValue"):
+        from power_grid_model.errors import MissingCaseForEnumError  # noqa: PLC0415
+
+    assert issubclass(BadRequestEnumValue, MissingCaseForEnumError)
+    assert issubclass(BadDataEnumValue, MissingCaseForEnumError)
+
+    with pytest.deprecated_call():
+        MissingCaseForEnumError()

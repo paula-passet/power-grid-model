@@ -41,11 +41,7 @@ class Branch3 : public Base {
           node_3_{branch3_input.node_3},
           status_1_{static_cast<bool>(branch3_input.status_1)},
           status_2_{static_cast<bool>(branch3_input.status_2)},
-          status_3_{static_cast<bool>(branch3_input.status_3)} {
-        if (node_1_ == node_2_ || node_1_ == node_3_ || node_2_ == node_3_) {
-            throw InvalidBranch3{id(), node_1_, node_2_, node_3_};
-        }
-    }
+          status_3_{static_cast<bool>(branch3_input.status_3)} {}
 
     // getter
     constexpr ID node_1() const { return node_1_; }
@@ -62,7 +58,7 @@ class Branch3 : public Base {
         case side_3:
             return node_3();
         default:
-            throw MissingCaseForEnumError{"node(Branch3Side)", side};
+            throw BadDataEnumValueError{"node(Branch3Side)", side};
         }
     }
     constexpr bool status_1() const { return status_1_; }
@@ -82,7 +78,7 @@ class Branch3 : public Base {
         case side_3:
             return status_3();
         default:
-            throw MissingCaseForEnumError{"status(Branch3Side)", side};
+            throw BadDataEnumValueError{"status(Branch3Side)", side};
         }
     }
 
@@ -202,22 +198,12 @@ class Branch3 : public Base {
 
     // setter
     bool set_status(IntS new_status_1, IntS new_status_2, IntS new_status_3) {
-        bool const set_1 = new_status_1 != na_IntS;
-        bool const set_2 = new_status_2 != na_IntS;
-        bool const set_3 = new_status_3 != na_IntS;
+        // we cannot directly write update(1) || update(2) || update(3) because we need to ensure all updates are
+        // applied even if one of them returns true
         bool changed = false;
-        if (set_1) {
-            changed = changed || (status_1_ != static_cast<bool>(new_status_1));
-            status_1_ = static_cast<bool>(new_status_1);
-        }
-        if (set_2) {
-            changed = changed || (status_2_ != static_cast<bool>(new_status_2));
-            status_2_ = static_cast<bool>(new_status_2);
-        }
-        if (set_3) {
-            changed = changed || (status_3_ != static_cast<bool>(new_status_3));
-            status_3_ = static_cast<bool>(new_status_3);
-        }
+        changed = update_bool(new_status_1, status_1_) || changed;
+        changed = update_bool(new_status_2, status_2_) || changed;
+        changed = update_bool(new_status_3, status_3_) || changed;
         return changed;
     }
 

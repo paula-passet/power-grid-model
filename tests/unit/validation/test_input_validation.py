@@ -21,6 +21,7 @@ from power_grid_model import (
 )
 from power_grid_model._core.enum import AngleMeasurementType
 from power_grid_model._core.utils import compatibility_convert_row_columnar_dataset
+from power_grid_model._core.validation import _validate_input_data_core
 from power_grid_model.enum import CalculationType, ComponentAttributeFilterOptions, FaultPhase, FaultType
 from power_grid_model.validation import validate_input_data
 from power_grid_model.validation.assertions import assert_valid_input_data
@@ -390,6 +391,8 @@ def original_data() -> dict[CT, np.ndarray]:
     voltage_regulator[AT.regulated_object] = [20, 23, 25, 27, 200, 16, 18, 20]
     voltage_regulator[AT.status] = [1, 0, -1, 1, 1, 5, 0, 1]  # -1 and 5 are invalid boolean values
     voltage_regulator[AT.u_ref] = [1.02, 100, 100.0, 100.0, 1.0, np.inf, 0.0, 1.03]
+    voltage_regulator[AT.q_min] = [np.nan, np.nan, np.nan, np.nan, np.nan, 100.0, np.nan, 100.0]
+    voltage_regulator[AT.q_max] = [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, 100.0, -100.0]
 
     data = {
         CT.node: node,
@@ -437,8 +440,22 @@ def input_data(request):
     return request.getfixturevalue(request.param)
 
 
-def test_validate_input_data_sym_calculation(input_data):
-    validation_errors = validate_input_data(input_data, symmetric=True)
+def _validation_function_params(core_xfail=False):
+    core_parameter = pytest.param(
+        _validate_input_data_core,
+        id="core",
+        marks=(
+            ()
+            if not core_xfail
+            else pytest.mark.xfail(reason="Core input validation does not implement all Python rules yet")
+        ),
+    )
+    return [pytest.param(validate_input_data, id="python"), core_parameter]
+
+
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_input_data_sym_calculation(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, symmetric=True)
 
     assert validation_errors is not None
     assert (
@@ -586,6 +603,8 @@ def test_validate_input_data_sym_calculation(input_data):
         in validation_errors
     )
     assert NotGreaterThanError(CT.sym_power_sensor, AT.power_sigma, [109, 110, 114, 115], 0) in validation_errors
+    assert NotGreaterThanError(CT.sym_power_sensor, AT.p_sigma, [114, 115, 119, 120], 0) in validation_errors
+    assert NotGreaterThanError(CT.sym_power_sensor, AT.q_sigma, [114, 115, 119, 120], 0) in validation_errors
     assert (
         InvalidIdError(
             CT.sym_power_sensor,
@@ -624,6 +643,8 @@ def test_validate_input_data_sym_calculation(input_data):
         in validation_errors
     )
     assert NotGreaterThanError(CT.asym_power_sensor, AT.power_sigma, [109, 110, 114, 115], 0) in validation_errors
+    assert NotGreaterThanError(CT.asym_power_sensor, AT.p_sigma, [115, 120], 0) in validation_errors
+    assert NotGreaterThanError(CT.asym_power_sensor, AT.q_sigma, [115, 120], 0) in validation_errors
     assert (
         InvalidIdError(
             CT.asym_power_sensor,
@@ -770,8 +791,61 @@ def test_validate_input_data_sym_calculation(input_data):
     assert InvalidIdError(CT.fault, AT.fault_object, [1, *list(range(32, 42))], [CT.node]) in validation_errors
 
 
-def test_validate_three_winding_transformer(input_data):
-    validation_errors = validate_input_data(input_data, symmetric=True)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_ideal_source_sk(validation_function):
+    node = initialize_array(DatasetType.input, CT.node, 1)
+    node[AT.id] = [1]
+    node[AT.u_rated] = [10.5e3]
+
+    source = initialize_array(DatasetType.input, CT.source, 1)
+    source[AT.id] = [2]
+    source[AT.node] = [1]
+    source[AT.status] = [1]
+    source[AT.u_ref] = [1.0]
+    source[AT.sk] = [np.inf]
+    source[AT.rx_ratio] = [0.1]
+    source[AT.z01_ratio] = [1.0]
+
+    data = {
+        CT.node: node,
+        CT.source: source,
+    }
+
+    # Ideal source is supported for power flow.
+    validation_errors = validation_function(
+        input_data=data,
+        calculation_type=CalculationType.power_flow,
+    )
+    assert validation_errors is None
+
+    # Ideal source is supported for state estimation.
+    validation_errors = validation_function(
+        input_data=data,
+        calculation_type=CalculationType.state_estimation,
+    )
+    assert validation_errors is None
+
+    # Ideal source is not supported for short-circuit calculations.
+    validation_errors = validation_function(
+        input_data=data,
+        calculation_type=CalculationType.short_circuit,
+    )
+    assert validation_errors is not None
+    assert InfinityError(CT.source, AT.sk, [2]) in validation_errors
+
+    # Values above the ideal-source cap are also invalid for short circuit.
+    source[AT.sk] = [1e51]
+    validation_errors = validation_function(
+        input_data=data,
+        calculation_type=CalculationType.short_circuit,
+    )
+    assert validation_errors is not None
+    assert InfinityError(CT.source, AT.sk, [2]) not in validation_errors
+
+
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_three_winding_transformer(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, symmetric=True)
     assert validation_errors is not None
     assert NotBooleanError(CT.three_winding_transformer, AT.status_1, [28]) in validation_errors
     assert NotBooleanError(CT.three_winding_transformer, AT.status_2, [1]) in validation_errors
@@ -874,8 +948,9 @@ def test_validate_three_winding_transformer(input_data):
     assert InvalidEnumValueError(CT.three_winding_transformer, AT.tap_side, [1, 28], Branch3Side) in validation_errors
 
 
-def test_validate_three_winding_transformer_ukpkminmax(input_data):
-    validation_errors = validate_input_data(input_data, symmetric=False)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_three_winding_transformer_ukpkminmax(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, symmetric=False)
     assert validation_errors is not None
     assert (
         NotGreaterOrEqualError(
@@ -999,8 +1074,9 @@ def test_validate_three_winding_transformer_ukpkminmax(input_data):
     assert NotGreaterOrEqualError(CT.three_winding_transformer, AT.pk_23_max, [1], 0) in validation_errors
 
 
-def test_validate_input_data_transformer_tap_regulator(input_data):
-    validation_errors = validate_input_data(input_data, calculation_type=CalculationType.power_flow)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_input_data_transformer_tap_regulator(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, calculation_type=CalculationType.power_flow)
     assert validation_errors is not None
     assert NotBooleanError(CT.transformer_tap_regulator, AT.status, [52, 1, 53]) in validation_errors
     assert (
@@ -1037,8 +1113,9 @@ def test_validate_input_data_transformer_tap_regulator(input_data):
     assert NotUniqueError(CT.transformer_tap_regulator, AT.regulated_object, [51, 54]) in validation_errors
 
 
-def test_validate_input_data_voltage_regulator(input_data):
-    validation_errors = validate_input_data(input_data, calculation_type=CalculationType.power_flow)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_input_data_voltage_regulator(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, calculation_type=CalculationType.power_flow)
     assert validation_errors is not None
 
     assert NotBooleanError(CT.voltage_regulator, AT.status, [62, 65]) in validation_errors
@@ -1055,10 +1132,20 @@ def test_validate_input_data_voltage_regulator(input_data):
         in validation_errors
     )
     assert InvalidVoltageRegulationError(CT.voltage_regulator, AT.u_ref, [60, 67]) in validation_errors
+    assert (
+        NotGreaterOrEqualError(
+            CT.voltage_regulator,
+            AT.q_max,
+            [67],
+            f"{AT.q_min}",
+        )
+        in validation_errors
+    )
 
 
-def test_fault(input_data):
-    validation_errors = validate_input_data(input_data, calculation_type=CalculationType.short_circuit)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_fault(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, calculation_type=CalculationType.short_circuit)
     assert validation_errors is not None
     assert InvalidEnumValueError(CT.fault, AT.fault_type, [50], FaultType) in validation_errors
     assert InvalidEnumValueError(CT.fault, AT.fault_phase, [50], FaultPhase) in validation_errors
@@ -1084,8 +1171,9 @@ def test_fault(input_data):
     )
 
 
-def test_validate_input_data_asym_calculation(input_data):
-    validation_errors = validate_input_data(input_data, symmetric=False)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_input_data_asym_calculation(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, symmetric=False)
     assert validation_errors is not None
     assert NotGreaterThanError(CT.node, AT.u_rated, [1], 0) in validation_errors
     assert NotUniqueError(CT.node, AT.id, [2, 2]) in validation_errors
@@ -1095,49 +1183,56 @@ def test_validate_input_data_asym_calculation(input_data):
     assert InvalidIdError(CT.line, AT.to_node, [5], CT.node) in validation_errors
 
 
-def test_validate_input_data_invalid_structure():
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_validate_input_data_invalid_structure(validation_function):
     with pytest.raises(TypeError, match=r"should be a Numpy structured array"):
-        validate_input_data({CT.node: np.array([[1, 10500.0], [2, 10500.0]])}, symmetric=True)
+        validation_function(input_data={CT.node: np.array([[1, 10500.0], [2, 10500.0]])}, symmetric=True)
 
 
-def test_generic_branch_input_data(input_data):
-    validation_errors = validate_input_data(input_data, symmetric=True)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_generic_branch_input_data(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, symmetric=True)
     assert validation_errors is not None
     assert NotGreaterThanError(CT.generic_branch, AT.k, [6], 0) in validation_errors
     assert NotGreaterOrEqualError(CT.generic_branch, AT.sn, [6], 0) in validation_errors
 
 
-def test_asym_line_input_data(input_data):
-    validation_errors = validate_input_data(input_data, symmetric=True)
+@pytest.mark.parametrize("validation_function", _validation_function_params(core_xfail=True))
+def test_asym_line_input_data(input_data, validation_function):
+    validation_errors = validation_function(input_data=input_data, symmetric=True)
     assert validation_errors is not None
+    # Self (diagonal) impedances/capacitances must be strictly greater than zero.
     assert NotGreaterThanError(CT.asym_line, AT.r_aa, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.r_ba, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.r_bb, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.r_ca, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.r_cb, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.r_cc, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.r_na, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.r_nb, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.r_nc, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.r_nn, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.x_aa, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.x_ba, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.x_bb, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.x_ca, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.x_cb, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.x_cc, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.x_na, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.x_nb, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.x_nc, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.x_nn, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.c_aa, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.c_ba, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.c_bb, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.c_ca, [55], 0) in validation_errors
-    assert NotGreaterThanError(CT.asym_line, AT.c_cb, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.c_cc, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.c0, [55], 0) in validation_errors
     assert NotGreaterThanError(CT.asym_line, AT.c1, [55], 0) in validation_errors
+    # r_nn/x_nn (self neutral impedance) must also be strictly greater than zero: the C++ core does not yet
+    # support a zero self neutral impedance.
+    assert NotGreaterThanError(CT.asym_line, AT.r_nn, [55], 0) in validation_errors
+    assert NotGreaterThanError(CT.asym_line, AT.x_nn, [55], 0) in validation_errors
+    # Mutual (off-diagonal) impedances/capacitances are allowed to be zero, but not negative.
+    assert NotGreaterOrEqualError(CT.asym_line, AT.r_ba, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.r_ca, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.r_cb, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.r_na, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.r_nb, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.r_nc, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.x_ba, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.x_ca, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.x_cb, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.x_na, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.x_nb, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.x_nc, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.c_ba, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.c_ca, [55], 0) in validation_errors
+    assert NotGreaterOrEqualError(CT.asym_line, AT.c_cb, [55], 0) in validation_errors
     assert (
         MultiFieldValidationError(
             CT.asym_line,
@@ -1190,7 +1285,8 @@ def test_asym_line_input_data(input_data):
 
 
 @pytest.mark.parametrize("component_type", CT)
-def test_validate_input_data__no_components(component_type: CT):
-    input_data = {component_type: initialize_array(DatasetType.input, component_type, 0)}
-    assert validate_input_data(input_data) is None
-    assert_valid_input_data(input_data)
+@pytest.mark.parametrize("validation_function", _validation_function_params())
+def test_validate_input_data__no_components(component_type: CT, validation_function):
+    input_data = {component_type: initialize_array(data_type=DatasetType.input, component_type=component_type, shape=0)}
+    assert validation_function(input_data=input_data) is None
+    assert_valid_input_data(input_data=input_data)

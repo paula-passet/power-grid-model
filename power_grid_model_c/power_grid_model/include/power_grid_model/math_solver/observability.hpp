@@ -7,13 +7,13 @@
 #pragma once
 
 #include "measured_values.hpp"
-#include "power_grid_model/calculation_parameters.hpp"
-#include "power_grid_model/common/common.hpp"
-#include "power_grid_model/common/enum.hpp"
-#include "power_grid_model/common/typing.hpp"
 #include "y_bus.hpp"
 
+#include "../calculation_parameters.hpp"
+#include "../common/common.hpp"
+#include "../common/enum.hpp"
 #include "../common/exception.hpp"
+#include "../common/typing.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -67,9 +67,9 @@ struct BusNeighbourhoodInfo {
 //      a vector of voltage phasor sensor count
 //      a boolean indicating if the system is possibly ill-conditioned
 template <symmetry_tag sym>
-ObservabilitySensorsResult scan_network_sensors(MeasuredValues<sym> const& measured_values,
-                                                MathModelTopology const& topo, YBusStructure const& y_bus_structure,
-                                                std::vector<BusNeighbourhoodInfo>& bus_neighbourhood_info) {
+inline ObservabilitySensorsResult
+scan_network_sensors(MeasuredValues<sym> const& measured_values, MathModelTopology const& topo,
+                     YBusStructure const& y_bus_structure, std::vector<BusNeighbourhoodInfo>& bus_neighbourhood_info) {
     Idx const n_bus{topo.n_bus()};
 
     ObservabilitySensorsResult result{.flow_sensors = std::vector<int8_t>(y_bus_structure.row_indptr.back(), 0),

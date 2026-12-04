@@ -27,25 +27,26 @@ extern "C" {
  * @param handle
  * @param system_frequency The frequency of the system, usually 50 or 60 Hz
  * @param input_dataset Pointer to an instance of PGM_ConstDataset. It should have data type "input".
- * @return The opaque pointer to the created model.
- * If there are errors during the creation, a NULL is returned.
- * Use PGM_error_code() and PGM_error_message() to check the error.
+ * @return A pointer to the created PGM_PowerGridModel. The instance must be freed by PGM_destroy_model().
+ *     Returns NULL if errors occured (check the handle for error information).
  */
 PGM_API PGM_PowerGridModel* PGM_create_model(PGM_Handle* handle, double system_frequency,
-                                             PGM_ConstDataset const* input_dataset);
+                                             PGM_ConstDataset const* input_dataset) PGM_NOEXCEPT;
 
 /**
  * @brief Update the model by changing mutable attributes of some elements.
  *
  * Use PGM_error_code() and PGM_error_message() to check if there are errors in the update.
- * NOTE: The model will be in an undefined state after errors occured during the update and should be destroyed.
+ *
+ * @warning If an update fails, the model is left in an undefined state and should be destroyed.
  *
  * @param handle
  * @param model A pointer to an existing model.
  * @param update_dataset Pointer to an instance of PGM_ConstDataset. It should have data type "update".
  * @return
  */
-PGM_API void PGM_update_model(PGM_Handle* handle, PGM_PowerGridModel* model, PGM_ConstDataset const* update_dataset);
+PGM_API void PGM_update_model(PGM_Handle* handle, PGM_PowerGridModel* model,
+                              PGM_ConstDataset const* update_dataset) PGM_NOEXCEPT;
 
 /**
  * @brief Make a copy of an existing model.
@@ -58,7 +59,7 @@ PGM_API void PGM_update_model(PGM_Handle* handle, PGM_PowerGridModel* model, PGM
  * If there are errors during the creation, a NULL is returned.
  * Use PGM_error_code() and PGM_error_message() to check the error.
  */
-PGM_API PGM_PowerGridModel* PGM_copy_model(PGM_Handle* handle, PGM_PowerGridModel const* model);
+PGM_API PGM_PowerGridModel* PGM_copy_model(PGM_Handle* handle, PGM_PowerGridModel const* model) PGM_NOEXCEPT;
 
 /**
  * @brief Get the sequence numbers based on list of ids in a given component.
@@ -80,7 +81,7 @@ PGM_API PGM_PowerGridModel* PGM_copy_model(PGM_Handle* handle, PGM_PowerGridMode
  * The array should be pre-allocated with at least length of size.
  */
 PGM_API void PGM_get_indexer(PGM_Handle* handle, PGM_PowerGridModel const* model, char const* component, PGM_Idx size,
-                             PGM_ID const* ids, PGM_Idx* indexer);
+                             PGM_ID const* ids, PGM_Idx* indexer) PGM_NOEXCEPT;
 
 /**
  * @brief Execute a one-time or batch calculation.
@@ -96,9 +97,11 @@ PGM_API void PGM_get_indexer(PGM_Handle* handle, PGM_PowerGridModel const* model
  * interpret the combined dataset as a cartesian product on a linked list of all the scenarios.
  * Each batch dataset in the linked list represents one dimension of the cartesian product.
  *
- * You need to pre-allocate all output buffer.
+ * You need to pre-allocate all desired output buffers.
  *
  * Use PGM_error_code() and PGM_error_message() to check the error.
+ *
+ * @warning For scenarios that fail, the contents of their output buffers are unspecified.
  *
  * @param handle
  * @param model A pointer to an existing model.
@@ -107,21 +110,22 @@ PGM_API void PGM_get_indexer(PGM_Handle* handle, PGM_PowerGridModel const* model
  *   The dataset should have type "*_output", depending on the type of dataset.
  *   You need to pre-allocate all output memory buffers.
  *   You do not need to output all the component types as in the input.
- *   For example, you can choose only create output buffers for node, not for line.
+ *   For example, you can choose to only create output buffers for node and not for line.
  * @param batch_dataset A pointer to an instance of PGM_ConstDataset for batch calculation.
  *   Or NULL for single calculation.
  *   The dataset should have is_batch == true. The type of the dataset should be "update".
  * @return
  */
 PGM_API void PGM_calculate(PGM_Handle* handle, PGM_PowerGridModel* model, PGM_Options const* opt,
-                           PGM_MutableDataset const* output_dataset, PGM_ConstDataset const* batch_dataset);
+                           PGM_MutableDataset const* output_dataset,
+                           PGM_ConstDataset const* batch_dataset) PGM_NOEXCEPT;
 
 /**
  * @brief Destroy the model returned by PGM_create_model() or PGM_copy_model().
  *
  * @param model The pointer to the model.
  */
-PGM_API void PGM_destroy_model(PGM_PowerGridModel* model);
+PGM_API void PGM_destroy_model(PGM_PowerGridModel* model) PGM_NOEXCEPT;
 
 #ifdef __cplusplus
 }

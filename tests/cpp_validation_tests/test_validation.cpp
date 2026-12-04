@@ -4,11 +4,13 @@
 
 #define PGM_ENABLE_EXPERIMENTAL
 
+#include "validation_error_codes.hpp"
+
 #include <power_grid_model_c/basics.h>
 #include <power_grid_model_cpp/basics.hpp>
 #include <power_grid_model_cpp/buffer.hpp>
 #include <power_grid_model_cpp/dataset.hpp>
-#include <power_grid_model_cpp/handle.hpp>
+#include <power_grid_model_cpp/errors.hpp>
 #include <power_grid_model_cpp/meta_data.hpp>
 #include <power_grid_model_cpp/model.hpp>
 #include <power_grid_model_cpp/options.hpp>
@@ -24,7 +26,6 @@
 #include <complex>
 #include <concepts>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <format>
@@ -35,6 +36,7 @@
 #include <map>
 #include <optional>
 #include <regex>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -69,15 +71,19 @@ template <typename T> std::string get_as_string(T const& attribute_value) {
 class Subcase {
     class RaisesFailed : public PowerGridError {
       public:
+        static constexpr Idx failed_error_code = -1; // not a C API error code
+        static constexpr std::string_view user_type = "Failed";
+
         RaisesFailed(std::string_view message) : PowerGridError{std::format("Failed raises check: {}", message)} {}
+        Idx error_code() const noexcept override { return failed_error_code; }
     };
 
   public:
-    Subcase(std::optional<std::string> raises, std::optional<std::string> xfail)
+    Subcase(std::optional<std::string> raises, std::optional<std::vector<std::string>> xfail)
         : raises_{std::move(raises)}, xfail_raises_{std::move(xfail)} {}
 
     void check_message(bool statement, std::string_view message) {
-        if (statement || xfail_raises_ != "AssertionError") {
+        if (statement || !xfail_raises_ || !std::ranges::contains(*xfail_raises_, "AssertionError")) {
             CHECK_MESSAGE(statement, message);
         } else {
             // delay the check to the end
@@ -92,19 +98,19 @@ class Subcase {
     // The structure of this function is similar to how pytest.raises and pytest.mark.xfail work.
     template <typename T>
         requires std::invocable<std::remove_cvref_t<T>, Subcase&>
-    void execute_case(T&& statement) noexcept {
-        CHECK_NOTHROW(maybe_mark_xfail(maybe_with_raises(std::forward<T>(statement)))(*this));
+    void execute_case(T statement) noexcept {
+        CHECK_NOTHROW(maybe_mark_xfail(maybe_with_raises(statement))(*this));
     }
 
   private:
     std::optional<std::string> raises_{};
-    std::optional<std::string> xfail_raises_{};
+    std::optional<std::vector<std::string>> xfail_raises_{};
     bool has_failing_assertion{};
 
     template <typename T>
         requires std::invocable<std::remove_cvref_t<T>, Subcase&>
-    auto maybe_with_raises(T&& statement) noexcept {
-        return [this, statement_ = std::forward<T>(statement)](Subcase& subcase) {
+    auto maybe_with_raises(T statement) noexcept {
+        return [this, statement_ = statement](Subcase& subcase) {
             if (!raises_) {
                 return statement_(subcase);
             }
@@ -112,8 +118,8 @@ class Subcase {
                 statement_(subcase);
                 throw RaisesFailed{std::format(
                     "Test case marked as raises with message '{}' but no exception was thrown", raises_.value())};
-            } catch (std::exception const& e) { // NOSONAR(S1181)
-                if (match_exception(e, raises_.value())) {
+            } catch (std::exception const&) { // NOSONAR(S1181)
+                if (match_exception(raises_.value())) {
                     // correct exception raised => pass
                     subcase.has_failing_assertion = false; // assertions may fail when an exception is raised
                 } else {
@@ -125,8 +131,8 @@ class Subcase {
 
     template <typename T>
         requires std::invocable<std::remove_cvref_t<T>, Subcase&>
-    auto maybe_mark_xfail(T&& statement) noexcept {
-        return [this, statement_ = std::forward<T>(statement)](Subcase& subcase) {
+    auto maybe_mark_xfail(T statement) noexcept {
+        return [this, statement_ = statement](Subcase& subcase) {
             if (!xfail_raises_) {
                 return statement_(subcase);
             }
@@ -135,63 +141,56 @@ class Subcase {
                 bool const xfailed = subcase.has_failing_assertion;
                 CHECK_MESSAGE(xfailed, "XPASS");
             } catch (std::exception const& e) { // NOSONAR(S1181)
-                subcase.check_message(match_exception(e, xfail_raises_.value()),
+                subcase.check_message(match_exception(xfail_raises_.value()),
                                       std::format("Test case marked as xfail with message '{}' but got exception: {}",
-                                                  xfail_raises_.value(), e.what()));
+                                                  json(*xfail_raises_).dump(), e.what()));
             }
         };
     }
 
-    static bool match_exception(std::exception const& e, std::string_view message) {
-        // error mapping; similar to src/power_grid_model/_core/error_handling.py
-        std::map<std::string, std::regex, std::less<>> const error_mapping = {
-            {"MissingCaseForEnumError", std::regex{" is not implemented for (.+) #(-?\\d+)!\n"}},
-            {"InvalidArguments", std::regex{" is not implemented for "}}, // multiple different flavors
-            {"ConflictVoltage",
-             std::regex{"Conflicting voltage for line (-?\\d+)\n voltage at from node (-?\\d+) is (.*)\n "
-                        "voltage at to node (-?\\d+) is (.*)\n"}},
-            {"InvalidBranch",
-             std::regex{"Branch (-?\\d+) has the same from- and to-node (-?\\d+),\n This is not allowed!\n"}},
-            {"InvalidBranch3",
-             std::regex{"Branch3 (-?\\d+) is connected to the same node at least twice. Node 1\\/2\\/3: "
-                        "(-?\\d+)\\/(-?\\d+)\\/(-?\\d+),\n This is not allowed!\n"}},
-            {"InvalidTransformerClock", std::regex{"Invalid clock for transformer (-?\\d+), clock (-?\\d+)\n"}},
-            {"SparseMatrixError", std::regex{"Sparse matrix error"}}, // multiple different flavors
-            {"NotObservableError", std::regex{"Not enough measurements available for state estimation.\n"}},
-            {"IterationDiverge", std::regex{"Iteration failed to converge"}}, // potentially multiple different flavors
-            {"MaxIterationReached", std::regex{"Maximum number of iterations reached"}},
-            {"ConflictID", std::regex{"Conflicting id detected: (-?\\d+)\n"}},
-            {"IDNotFound", std::regex{"The id cannot be found: (-?\\d+)\n"}},
-            {"InvalidMeasuredObject", std::regex{"(\\w+) measurement is not supported for object of type (\\w+)"}},
-            {"InvalidRegulatedObject",
-             std::regex{"(\\w+) regulator is not supported for object "}}, // potentially multiple different flavors
-            {"AutomaticTapCalculationError",
-             std::regex{
-                 "Automatic tap changing regulator with tap_side at LV side is not supported. Found at id (-?\\d+)\n"}},
-            {"AutomaticTapInputError", std::regex{"Automatic tap changer has invalid configuration"}},
-            {"IDWrongType", std::regex{"Wrong type for object with id (-?\\d+)\n"}},
-            {"ConflictingAngleMeasurementType", std::regex{"Conflicting angle measurement type"}},
-            {"InvalidCalculationMethod", std::regex{"The calculation method is invalid for this calculation!"}},
-            {"InvalidShortCircuitPhaseOrType", std::regex{"short circuit type"}}, // multiple different flavors
-            {"TapStrategySearchIncompatible", std::regex{"Search method is incompatible with optimization strategy: "}},
-            {"UnsupportedRegulatorCombinationError", std::regex{"The combination of voltage regulators and transformer "
-                                                                "tap regulators is not supported in the same model."}},
-            {"UnsupportedVoltageRegulatorSourceCombinationError",
-             std::regex{"Nodes with a source and a voltage regulated load/generator are not supported when both are "
-                        "enabled. Found at node with id (-?\\d+)"}},
-            {"ExperimentalFeature", std::regex{" is an experimental feature"}}, // multiple different flavors
-            {"PowerGridDatasetError", std::regex{"Dataset error: "}},           // multiple different flavors
-            {"PowerGridUnreachableHit",
-             std::regex{"Unreachable code hit when executing "}}, // multiple different flavors
-            {"PowerGridNotImplementedError",
-             std::regex{"The functionality is either not supported or not yet implemented!"}},
-            {"Failed", std::regex{"Failed raises check: (.*)"}} // for xfail cases
-        };
-
-        if (auto const it = error_mapping.find(message); it != error_mapping.end()) {
-            return regex_search(e.what(), it->second);
+    // error names as used in the validation data; the error code is what the C API reports.
+    static std::optional<Idx> to_error_code(std::string_view error_name) {
+        if (error_name == RaisesFailed::user_type) {
+            return RaisesFailed::failed_error_code;
         }
-        return false;
+        auto const& error_codes = error_codes_by_user_type();
+        auto const it = error_codes.find(error_name);
+        return it != error_codes.end() ? std::optional<Idx>{it->second} : std::nullopt;
+    }
+
+    // Call the match_exception functions only from within a catch block: they inspect the exception being handled.
+    static bool match_exception(std::string_view error_name) {
+        return to_error_code(error_name)
+            .transform([](Idx code) { return match_exception(std::array{code}); })
+            .value_or(false);
+    }
+
+    static bool match_exception(std::vector<std::string> const& error_names) {
+        std::vector<Idx> expected;
+        for (auto const& error_name : error_names) {
+            if (auto const code = to_error_code(error_name)) {
+                expected.push_back(*code);
+            }
+        }
+        return match_exception(std::span<Idx const>{expected});
+    }
+
+    static bool match_exception(std::span<Idx const> expected) {
+        auto const is_expected = [expected](Idx code) { return std::ranges::contains(expected, code); };
+
+        std::exception_ptr const ex_ptr = std::current_exception();
+        REQUIRE(ex_ptr != nullptr);
+        try {
+            std::rethrow_exception(ex_ptr);
+        } catch (PowerGridBatchError const& e) {
+            // a batch error matches when one of its scenarios failed with an expected error
+            return std::ranges::any_of(e.failed_scenarios(),
+                                       [&](auto const& scenario) { return is_expected(scenario.error_code); });
+        } catch (PowerGridError const& e) {
+            return is_expected(e.error_code());
+        } catch (...) { // NOSONAR(S2738)
+            return false;
+        }
     }
 };
 
@@ -364,33 +363,60 @@ void assert_result(OwningDataset const& owning_result, OwningDataset const& owni
 }
 
 // root path
+inline std::filesystem::path data_dir() {
 #ifdef POWER_GRID_MODEL_VALIDATION_TEST_DATA_DIR
-// use marco definition input
-std::filesystem::path const data_dir{POWER_GRID_MODEL_VALIDATION_TEST_DATA_DIR};
+    // use macro definition input
+    return {POWER_GRID_MODEL_VALIDATION_TEST_DATA_DIR};
 #else
-// use relative path to this file
-std::filesystem::path const data_dir = std::filesystem::path{__FILE__}.parent_path().parent_path() / "data";
+    // use relative path to this file
+    return std::filesystem::path{__FILE__}.parent_path().parent_path() / "data";
 #endif
+}
 
 // method map
-std::map<std::string, PGM_CalculationType, std::less<>> const calculation_type_mapping = {
-    {"power_flow", PGM_power_flow}, {"state_estimation", PGM_state_estimation}, {"short_circuit", PGM_short_circuit}};
-std::map<std::string, PGM_CalculationMethod, std::less<>> const calculation_method_mapping = {
-    {"newton_raphson", PGM_newton_raphson},       {"linear", PGM_linear},
-    {"iterative_current", PGM_iterative_current}, {"iterative_linear", PGM_iterative_linear},
-    {"linear_current", PGM_linear_current},       {"iec60909", PGM_iec60909}};
-std::map<std::string, PGM_ShortCircuitVoltageScaling, std::less<>> const sc_voltage_scaling_mapping = {
-    {"", PGM_short_circuit_voltage_scaling_maximum}, // not provided returns default value
-    {"minimum", PGM_short_circuit_voltage_scaling_minimum},
-    {"maximum", PGM_short_circuit_voltage_scaling_maximum}};
-std::map<std::string, PGM_TapChangingStrategy, std::less<>> const optimizer_strategy_mapping = {
-    {"disabled", PGM_tap_changing_strategy_disabled},
-    {"any_valid_tap", PGM_tap_changing_strategy_any_valid_tap},
-    {"min_voltage_tap", PGM_tap_changing_strategy_min_voltage_tap},
-    {"max_voltage_tap", PGM_tap_changing_strategy_max_voltage_tap},
-    {"fast_any_tap", PGM_tap_changing_strategy_fast_any_tap}};
-std::map<std::string, PGM_ExperimentalFeatures, std::less<>> const experimental_features_mapping = {
-    {"disabled", PGM_experimental_features_disabled}, {"enabled", PGM_experimental_features_enabled}};
+inline auto& calculation_type_mapping() {
+    static std::map<std::string, PGM_CalculationType, std::less<>> const mapping{
+        {"power_flow", PGM_power_flow},
+        {"state_estimation", PGM_state_estimation},
+        {"short_circuit", PGM_short_circuit}};
+    return mapping;
+}
+inline auto& calculation_method_mapping() {
+    static std::map<std::string, PGM_CalculationMethod, std::less<>> const mapping{
+        {"newton_raphson", PGM_newton_raphson},       {"linear", PGM_linear},
+        {"iterative_current", PGM_iterative_current}, {"iterative_linear", PGM_iterative_linear},
+        {"linear_current", PGM_linear_current},       {"iec60909", PGM_iec60909}};
+    return mapping;
+}
+inline auto& sc_voltage_scaling_mapping() {
+    static std::map<std::string, PGM_ShortCircuitVoltageScaling, std::less<>> const mapping{
+        {"", PGM_short_circuit_voltage_scaling_maximum}, // not provided returns default value
+        {"minimum", PGM_short_circuit_voltage_scaling_minimum},
+        {"maximum", PGM_short_circuit_voltage_scaling_maximum}};
+    return mapping;
+}
+inline auto& optimizer_strategy_mapping() {
+    static std::map<std::string, PGM_TapChangingStrategy, std::less<>> const mapping{
+        {"disabled", PGM_tap_changing_strategy_disabled},
+        {"any_valid_tap", PGM_tap_changing_strategy_any_valid_tap},
+        {"min_voltage_tap", PGM_tap_changing_strategy_min_voltage_tap},
+        {"max_voltage_tap", PGM_tap_changing_strategy_max_voltage_tap},
+        {"fast_any_tap", PGM_tap_changing_strategy_fast_any_tap}};
+    return mapping;
+}
+inline auto& calculation_initialization_mapping() {
+    static std::map<std::string, PGM_CalculationInitialization, std::less<>> const mapping{
+        {"default", PGM_calculation_initialization_default},
+        {"linear", PGM_calculation_initialization_linear},
+        {"flat", PGM_calculation_initialization_flat},
+        {"average_source", PGM_calculation_initialization_average_source}};
+    return mapping;
+}
+inline auto& experimental_features_mapping() {
+    static std::map<std::string, PGM_ExperimentalFeatures, std::less<>> const mapping{
+        {"disabled", PGM_experimental_features_disabled}, {"enabled", PGM_experimental_features_enabled}};
+    return mapping;
+}
 
 // case parameters
 struct CaseParam {
@@ -400,6 +426,7 @@ struct CaseParam {
     PGM_CalculationMethod calculation_method;
     PGM_ShortCircuitVoltageScaling short_circuit_voltage_scaling;
     PGM_TapChangingStrategy tap_changing_strategy;
+    PGM_CalculationInitialization calculation_initialization;
     PGM_ExperimentalFeatures experimental_features;
     double err_tol = 1e-8;
     Idx max_iter = 20;
@@ -407,7 +434,7 @@ struct CaseParam {
     bool is_batch{};
     double rtol{};
     std::optional<std::string> raises{};
-    std::optional<std::string> xfail{};
+    std::optional<std::vector<std::string>> xfail{};
     std::map<std::string, double, std::less<>> atol;
 
     static std::string replace_backslash(std::string const& str) {
@@ -427,6 +454,7 @@ Options get_options(CaseParam const& param, Idx threading = -1) {
     options.set_threading(threading);
     options.set_short_circuit_voltage_scaling(param.short_circuit_voltage_scaling);
     options.set_tap_changing_strategy(param.tap_changing_strategy);
+    options.set_calculation_initialization(param.calculation_initialization);
     options.set_experimental_features(param.experimental_features);
     return options;
 }
@@ -441,8 +469,8 @@ std::optional<CaseParam> construct_case(std::filesystem::path const& case_dir, j
     using namespace std::string_literals;
 
     // Convert strings to enums
-    PGM_CalculationType const calculation_type = calculation_type_mapping.at(calculation_type_str);
-    PGM_CalculationMethod const calculation_method = calculation_method_mapping.at(calculation_method_str);
+    PGM_CalculationType const calculation_type = calculation_type_mapping().at(calculation_type_str);
+    PGM_CalculationMethod const calculation_method = calculation_method_mapping().at(calculation_method_str);
 
     // add a case only if output file exists
     if (!std::filesystem::exists(case_dir / get_output_file(calculation_type, sym, is_batch))) {
@@ -451,7 +479,7 @@ std::optional<CaseParam> construct_case(std::filesystem::path const& case_dir, j
 
     CaseParam param{};
     param.case_dir = case_dir;
-    param.case_name = CaseParam::replace_backslash(std::filesystem::relative(case_dir, data_dir).string());
+    param.case_name = CaseParam::replace_backslash(std::filesystem::relative(case_dir, data_dir()).string());
     param.calculation_type = calculation_type;
     param.calculation_method = calculation_method;
     param.sym = sym;
@@ -479,19 +507,23 @@ std::optional<CaseParam> construct_case(std::filesystem::path const& case_dir, j
     }
     if (calculation_method_params.contains("xfail")) {
         if (json const& xfail = calculation_method_params.at("xfail"); xfail.contains("raises")) {
-            param.xfail = xfail.at("raises").get<std::string>();
+            json const& exceptions = xfail.at("raises");
+            param.xfail = exceptions.is_array() ? exceptions.get<std::vector<std::string>>()
+                                                : std::vector{exceptions.get<std::string>()};
         }
     }
     if (calculation_type == PGM_short_circuit) {
         std::string const sc_scaling_str =
             calculation_method_params.at("short_circuit_voltage_scaling").get<std::string>();
-        param.short_circuit_voltage_scaling = sc_voltage_scaling_mapping.at(sc_scaling_str);
+        param.short_circuit_voltage_scaling = sc_voltage_scaling_mapping().at(sc_scaling_str);
     }
 
     std::string const tap_strategy_str = calculation_method_params.value("tap_changing_strategy", "disabled");
-    param.tap_changing_strategy = optimizer_strategy_mapping.at(tap_strategy_str);
+    param.tap_changing_strategy = optimizer_strategy_mapping().at(tap_strategy_str);
+    std::string const initialization_str = calculation_method_params.value("calculation_initialization", "default");
+    param.calculation_initialization = calculation_initialization_mapping().at(initialization_str);
     std::string const experimental_features_str = calculation_method_params.value("experimental_features", "disabled");
-    param.experimental_features = experimental_features_mapping.at(experimental_features_str);
+    param.experimental_features = experimental_features_mapping().at(experimental_features_str);
     param.case_name += sym ? "-sym"s : "-asym"s;
     param.case_name += "-"s + calculation_method_str;
     param.case_name += is_batch ? "_batch"s : ""s;
@@ -561,7 +593,7 @@ std::vector<CaseParam> read_all_cases(bool is_batch) {
     // detect all test cases
     for (std::string const calculation_type : {"power_flow", "state_estimation", "short_circuit"}) {
         // loop all sub-directories
-        for (auto const& dir_entry : std::filesystem::recursive_directory_iterator(data_dir / calculation_type)) {
+        for (auto const& dir_entry : std::filesystem::recursive_directory_iterator(data_dir() / calculation_type)) {
             std::filesystem::path const& case_dir = dir_entry.path();
             if (!std::filesystem::exists(case_dir / "params.json")) {
                 continue;
@@ -588,8 +620,8 @@ std::vector<CaseParam> const& get_all_batch_cases() {
 } // namespace
 
 TEST_CASE("Check existence of validation data path") {
-    REQUIRE(std::filesystem::exists(data_dir));
-    std::cout << "Validation test dataset: " << data_dir << '\n';
+    REQUIRE(std::filesystem::exists(data_dir()));
+    std::cout << "Validation test dataset: " << data_dir() << '\n';
 }
 
 namespace {
@@ -597,7 +629,7 @@ constexpr bool should_skip_test(CaseParam const& /*param*/) { return false; }
 
 template <typename T>
     requires std::invocable<std::remove_cvref_t<T>, Subcase&>
-void execute_test(CaseParam const& param, T&& func) noexcept {
+void execute_test(CaseParam const& param, T func) noexcept {
     Subcase subcase{param.raises, param.xfail};
     bool const skip = should_skip_test(param);
     std::cout << std::format("Validation test: {}{}{}\n", param.case_name, skip ? " [skipped]" : "",
@@ -606,7 +638,7 @@ void execute_test(CaseParam const& param, T&& func) noexcept {
         return;
     }
 
-    subcase.execute_case(std::forward<T>(func));
+    subcase.execute_case(func);
 }
 
 void validate_single_case(CaseParam const& param) {

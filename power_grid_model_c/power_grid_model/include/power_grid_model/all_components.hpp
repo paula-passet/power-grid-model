@@ -15,6 +15,7 @@
 #include "component/branch.hpp"
 #include "component/branch3.hpp"
 #include "component/current_sensor.hpp"
+#include "component/edge.hpp"
 #include "component/fault.hpp"
 #include "component/generic_branch.hpp"
 #include "component/line.hpp"
@@ -23,7 +24,6 @@
 #include "component/node.hpp"
 #include "component/power_sensor.hpp"
 #include "component/regulator.hpp"
-#include "component/sensor.hpp"
 #include "component/shunt.hpp"
 #include "component/source.hpp"
 #include "component/three_winding_transformer.hpp"
@@ -34,13 +34,13 @@
 
 namespace power_grid_model {
 
-using AllComponents = ComponentList<Node, Line, AsymLine, Link, GenericBranch, Transformer, ThreeWindingTransformer,
+using AllComponents = ComponentList<Node, Line, AsymLine, GenericBranch, Transformer, Link, ThreeWindingTransformer,
                                     Shunt, Source, SymGenerator, AsymGenerator, SymLoad, AsymLoad, SymPowerSensor,
                                     AsymPowerSensor, SymVoltageSensor, AsymVoltageSensor, SymCurrentSensor,
                                     AsymCurrentSensor, Fault, TransformerTapRegulator, VoltageRegulator>;
 
 using AllExtraRetrievableTypes =
-    ExtraRetrievableTypes<Base, Node, Branch, Branch3, Appliance, GenericLoadGen, GenericLoad, GenericGenerator,
+    ExtraRetrievableTypes<Base, Node, Edge, Branch, Branch3, Appliance, GenericLoadGen, GenericLoad, GenericGenerator,
                           GenericPowerSensor, GenericVoltageSensor, GenericCurrentSensor, Regulator>;
 
 } // namespace power_grid_model

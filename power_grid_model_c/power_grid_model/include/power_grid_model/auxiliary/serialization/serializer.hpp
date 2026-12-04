@@ -123,6 +123,7 @@ struct JsonConverter : NullVisitor<JsonConverter> {
         ss << sep_char;
     }
 
+    // NOLINTBEGIN(bugprone-derived-method-shadowing-base-method)
     bool visit_nil() {
         ss << "null";
         return true;
@@ -212,6 +213,7 @@ struct JsonConverter : NullVisitor<JsonConverter> {
         ss << '}';
         return true;
     }
+    // NOLINTEND(bugprone-derived-method-shadowing-base-method)
 
     JsonConverter(Idx indent_, Idx max_indent_level_)
         : NullVisitor<JsonConverter>{}, indent{indent_}, max_indent_level{max_indent_level_} {}
@@ -268,8 +270,8 @@ class Serializer {
             break;
         default: {
             using namespace std::string_literals;
-            throw SerializationError(
-                std::format("Unsupported serialization format: {}", std::to_underlying(serialization_format_)));
+            throw SerializationError{
+                std::format("Unsupported serialization format: {}", std::to_underlying(serialization_format_))};
         }
         }
 
@@ -284,8 +286,8 @@ class Serializer {
             return get_msgpack(use_compact_list);
         default: {
             using namespace std::string_literals;
-            throw SerializationError(std::format("Serialization format {} does not support binary buffer output",
-                                                 std::to_underlying(serialization_format_)));
+            throw SerializationError{std::format("Serialization format {} does not support binary buffer output",
+                                                 std::to_underlying(serialization_format_))};
         }
         }
     }
@@ -298,8 +300,8 @@ class Serializer {
             [[fallthrough]];
         default: {
             using namespace std::string_literals;
-            throw SerializationError(std::format("Serialization format {} does not support string output",
-                                                 std::to_underlying(serialization_format_)));
+            throw SerializationError{std::format("Serialization format {} does not support string output",
+                                                 std::to_underlying(serialization_format_))};
         }
         }
     }

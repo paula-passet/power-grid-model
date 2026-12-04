@@ -11,6 +11,7 @@ from power_grid_model import (
     AngleMeasurementType,
     AttributeType as AT,
     BranchSide,
+    CalculationInitialization,
     ComponentAttributeFilterOptions,
     ComponentType as CT,
     DatasetType as DT,
@@ -158,6 +159,14 @@ def test_simple_power_flow(model: PowerGridModel, sym_output):
     compare_result(result, sym_output, rtol=0.0, atol=1e-8)
 
 
+@pytest.mark.parametrize(
+    "calculation_initialization", [CalculationInitialization.flat, "flat", "linear", "default", "average_source"]
+)
+def test_simple_calculation_initialization(model: PowerGridModel, sym_output, calculation_initialization):
+    result = model.calculate_power_flow(calculation_initialization=calculation_initialization)
+    compare_result(result, sym_output, rtol=0.0, atol=1e-8)
+
+
 def test_simple_permanent_update(model: PowerGridModel, update_batch, sym_output_batch):
     model.update(update_data=get_dataset_scenario(update_batch, 0))  # single permanent model update
     result = model.calculate_power_flow()
@@ -226,7 +235,7 @@ def test_repr_and_str(model: PowerGridModel, empty_model: PowerGridModel):
 def test_get_indexer(model: PowerGridModel):
     ids = np.array([2, 2])
     expected_indexer = np.array([0, 0])
-    indexer = model.get_indexer(CT.sym_load, ids)
+    indexer = model.get_indexer(component_type=CT.sym_load, ids=ids)
     np.testing.assert_allclose(expected_indexer, indexer)
 
 
@@ -300,7 +309,7 @@ def test_empty_input():
         CT.source: source,
     }
 
-    assert_valid_input_data(input_data)
+    assert_valid_input_data(input_data=input_data)
     model = PowerGridModel(input_data, system_frequency=50.0)
 
     result = model.calculate_power_flow()

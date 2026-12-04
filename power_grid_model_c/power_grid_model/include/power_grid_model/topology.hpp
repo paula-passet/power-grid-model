@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "common/typing.hpp"
 #include "sparse_ordering.hpp"
 
 #include "calculation_parameters.hpp"
@@ -41,7 +42,7 @@
 // start search from a source
 // using DFS search
 
-namespace power_grid_model {
+namespace power_grid_model::topology {
 
 class Topology {
     using GraphIdx = size_t;
@@ -123,14 +124,14 @@ class Topology {
     };
 
   public:
-    Topology(ComponentTopology const& comp_topo, ComponentConnections const& comp_conn)
+    Topology(ReducedComponentTopology const& comp_topo, ComponentConnections const& comp_conn)
         : comp_topo_{comp_topo},
           comp_conn_{comp_conn},
           phase_shift_(comp_topo_.n_node_total(), 0.0),
           predecessors_(
               boost::counting_iterator<GraphIdx>{0}, // Predecessors is initialized as 0, 1, 2, ..., n_node_total() - 1
-              boost::counting_iterator<GraphIdx>{(GraphIdx)comp_topo_.n_node_total()}),
-          node_status_(comp_topo_.n_node_total(), -1) {}
+              boost::counting_iterator<GraphIdx>{narrow_cast<GraphIdx>(comp_topo_.n_node_total())}),
+          node_status_(comp_topo_.n_node_total(), not_processed) {}
 
     // build topology
     std::pair<std::vector<std::shared_ptr<MathModelTopology const>>,
@@ -140,6 +141,7 @@ class Topology {
         build_sparse_graph();
         dfs_search();
         couple_branch();
+        // Links are not coupled here; they're merged into topological nodes in supernodes.hpp
         couple_all_appliance();
         couple_voltage_regulators();
         couple_sensors();
@@ -156,25 +158,25 @@ class Topology {
 
   private:
     // input
-    ComponentTopology const& comp_topo_;    // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
-    ComponentConnections const& comp_conn_; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+    ReducedComponentTopology const& comp_topo_; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+    ComponentConnections const& comp_conn_;     // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
 
     // intermediate
     GlobalGraph global_graph_;
     DoubleVector phase_shift_;
     std::vector<GraphIdx> predecessors_;
     // node status
-    // -1, node not processed, assuming that node in the far end of a tree structure
-    // -2, node in cycles or between the source and cycles, reordering not yet happened
-    // >=0, temporary internal bus number for minimum degree reordering
-    std::vector<Idx> node_status_;
+    static constexpr Idx not_processed{-1};                        // assume node in the far end of a tree structure
+    static constexpr Idx in_cycle_or_between_source_and_cycle{-2}; // reordering not yet happened
+    std::vector<Idx> node_status_; // >=0, temporary internal bus number for minimum degree reordering
     // output
     std::vector<MathModelTopology> math_topology_;
     TopologicalComponentToMathCoupling comp_coup_;
 
     void reset_topology() {
-        constexpr auto unknown_idx2d = Idx2D{.group = -1, .pos = -1};
-        constexpr auto unknown_idx2d_branch3 = Idx2DBranch3{.group = -1, .pos = {-1, -1, -1}};
+        constexpr auto unknown_idx2d = Idx2D{.group = disconnected, .pos = disconnected};
+        constexpr auto unknown_idx2d_branch3 =
+            Idx2DBranch3{.group = disconnected, .pos = {disconnected, disconnected, disconnected}};
 
         comp_coup_.node.resize(comp_topo_.n_node_total(), unknown_idx2d);
         comp_coup_.branch.resize(comp_topo_.branch_node_idx.size(), unknown_idx2d);
@@ -188,9 +190,8 @@ class Topology {
         comp_coup_.voltage_regulator.resize(comp_topo_.regulated_object_idx.size(), unknown_idx2d);
     }
 
-    template <typename F> static void for_all_vertices(GlobalGraph const& graph, F&& func) {
+    template <functor_c F> static void for_all_vertices(GlobalGraph const& graph, F func) {
         BGL_FORALL_VERTICES(v, graph, GlobalGraph) { func(v); }
-        capturing::into_the_void(std::forward<F>(func));
     }
 
     void build_sparse_graph() {
@@ -198,38 +199,39 @@ class Topology {
         std::vector<GlobalEdge> edge_props;
         // k as branch number for 2-way branch
         for (auto const& [branch_node_idx, branch_connected, phase_shift] :
-             std::views::zip(comp_topo_.branch_node_idx, comp_conn_.branch_connected, comp_conn_.branch_phase_shift)) {
+             std::views::zip(by_const_ref(comp_topo_.branch_node_idx), comp_conn_.branch_connected,
+                             comp_conn_.branch_phase_shift)) {
             auto const [i, j] = branch_node_idx;
             auto const [i_status, j_status] = branch_connected;
             // node_i - node_j
-            if (i_status != 0 && j_status != 0) {
+            if (i_status != 0 && j_status != 0 && i != j) {
                 // node_j - node_i
-                edges.emplace_back((GraphIdx)i, (GraphIdx)j);
+                edges.emplace_back(narrow_cast<GraphIdx>(i), narrow_cast<GraphIdx>(j));
                 edge_props.push_back({-phase_shift});
                 // node_i - node_j
-                edges.emplace_back((GraphIdx)j, (GraphIdx)i);
+                edges.emplace_back(narrow_cast<GraphIdx>(j), narrow_cast<GraphIdx>(i));
                 edge_props.push_back({phase_shift});
             }
         }
         // k as branch number for 3-way branch
         for (auto const& [i, i_status, phase_shift, j_internal] :
-             std::views::zip(comp_topo_.branch3_node_idx, comp_conn_.branch3_connected, comp_conn_.branch3_phase_shift,
-                             std::views::iota(comp_topo_.n_node))) {
+             std::views::zip(by_const_ref(comp_topo_.branch3_node_idx), comp_conn_.branch3_connected,
+                             comp_conn_.branch3_phase_shift, std::views::iota(comp_topo_.n_node))) {
             // loop 3 way as indices m
             for (Idx m = 0; m != 3; ++m) {
                 if (i_status[m] != 0) {
                     // node_internal - node_i
-                    edges.emplace_back((GraphIdx)i[m], (GraphIdx)j_internal);
+                    edges.emplace_back(narrow_cast<GraphIdx>(i[m]), narrow_cast<GraphIdx>(j_internal));
                     edge_props.push_back({-phase_shift[m]});
                     // node_i - node_internal
-                    edges.emplace_back((GraphIdx)j_internal, (GraphIdx)i[m]);
+                    edges.emplace_back(narrow_cast<GraphIdx>(j_internal), narrow_cast<GraphIdx>(i[m]));
                     edge_props.push_back({phase_shift[m]});
                 }
             }
         }
         // build graph
         global_graph_ = GlobalGraph{boost::edges_are_unsorted_multi_pass, edges.cbegin(), edges.cend(),
-                                    edge_props.cbegin(), (GraphIdx)comp_topo_.n_node_total()};
+                                    edge_props.cbegin(), narrow_cast<GraphIdx>(comp_topo_.n_node_total())};
         for_all_vertices(global_graph_, [this](boost::graph_traits<GlobalGraph>::vertex_descriptor const& v) {
             global_graph_[v].color = boost::default_color_type::white_color;
         });
@@ -240,13 +242,13 @@ class Topology {
         Idx math_solver_idx = 0;
         // loop all source as k
         for (auto const& [source_connected, source_node] :
-             std::views::zip(comp_conn_.source_connected, comp_topo_.source_node_idx)) {
+             std::views::zip(comp_conn_.source_connected, by_const_ref(comp_topo_.source_node_idx))) {
             // skip disconnected source
             if (source_connected == IntS{0}) {
                 continue;
             }
             // if the source node is already part of a graph
-            if (comp_coup_.node[source_node].group != -1) {
+            if (comp_coup_.node[source_node].group != disconnected) {
                 // skip the source
                 continue;
             }
@@ -256,7 +258,7 @@ class Topology {
             std::vector<std::pair<GraphIdx, GraphIdx>> back_edges;
             // start dfs search
             boost::depth_first_visit(
-                global_graph_, (GraphIdx)source_node,
+                global_graph_, narrow_cast<GraphIdx>(source_node),
                 GlobalDFSVisitor{math_solver_idx, comp_coup_.node, phase_shift_, dfs_node, predecessors_, back_edges},
                 boost::get(&GlobalVertex::color, global_graph_));
 
@@ -311,21 +313,21 @@ class Topology {
 
             // loop back from source in the predecessor tree
             // stop if it is already marked as in cycle
-            while (node_status_[node_in_cycle] != -2) {
+            while (node_status_[node_in_cycle] != in_cycle_or_between_source_and_cycle) {
                 // assign cycle status and go to predecessor
-                node_status_[node_in_cycle] = -2;
+                node_status_[node_in_cycle] = in_cycle_or_between_source_and_cycle;
                 node_in_cycle = predecessors_[node_in_cycle];
             }
         }
 
         // copy all the far-end non-cyclic node, in reverse order
         std::ranges::copy_if(std::views::reverse(dfs_node_copy), std::back_inserter(dfs_node),
-                             [this](Idx x) { return node_status_[x] == -1; });
+                             [this](Idx x) { return node_status_[x] == not_processed; });
 
         // copy all cyclic node
         std::vector<Idx> cyclic_node;
         std::ranges::copy_if(dfs_node_copy, std::back_inserter(cyclic_node),
-                             [this](Idx x) { return node_status_[x] == -2; });
+                             [this](Idx x) { return node_status_[x] == in_cycle_or_between_source_and_cycle; });
 
         // reorder does not make sense if number of cyclic nodes in a sub graph is smaller than 4
         if (cyclic_node.size() < 4) {
@@ -369,16 +371,17 @@ class Topology {
     void couple_branch() {
         auto const get_group_pos_if = []([[maybe_unused]] Idx math_group, IntS status, Idx2D const& math_idx) {
             if (status == 0) {
-                return Idx{-1};
+                return disconnected;
             }
             assert(math_group == math_idx.group);
             return math_idx.pos;
         };
         // k as branch number for 2-way branch
         for (auto&& [idx, branch_node_idx, branch_connected] :
-             std::views::zip(std::views::iota(0), std::as_const(comp_topo_.branch_node_idx),
+             std::views::zip(std::views::iota(0), by_const_ref(comp_topo_.branch_node_idx),
                              std::as_const(comp_conn_.branch_connected))) {
-            assert(std::ssize(branch_connected) == 2); // NOSONAR(R354)
+            assert( // NOSONAR(R354) // NOLINT(cert-dcl03-c,hicpp-static-assert,misc-static-assert)
+                std::ssize(branch_connected) == 2);
 
             auto const [i, j] = branch_node_idx;
             IntS const i_status = branch_connected[0];
@@ -386,16 +389,16 @@ class Topology {
             Idx2D const i_math = comp_coup_.node[i];
             Idx2D const j_math = comp_coup_.node[j];
             Idx const math_group = [&]() {
-                if (i_status != 0 && i_math.group != -1) {
+                if (i_status != 0 && i_math.group != disconnected) {
                     return i_math.group;
                 }
-                if (j_status != 0 && j_math.group != -1) {
+                if (j_status != 0 && j_math.group != disconnected) {
                     return j_math.group;
                 }
-                return Idx{-1};
+                return disconnected;
             }();
             // skip if no math model connected
-            if (math_group == -1) {
+            if (math_group == disconnected) {
                 continue;
             }
             assert(i_status || j_status);
@@ -411,7 +414,7 @@ class Topology {
         }
         // k as branch number for 3-way branch
         for (auto&& [idx, i, i_status, j_math] :
-             std::views::zip(std::views::iota(0), std::as_const(comp_topo_.branch3_node_idx),
+             std::views::zip(std::views::iota(0), by_const_ref(comp_topo_.branch3_node_idx),
                              std::as_const(comp_conn_.branch3_connected),
                              std::views::drop(std::as_const(comp_coup_.node), std::as_const(comp_topo_.n_node)))) {
             std::array<Idx2D, 3> const i_math{
@@ -421,18 +424,18 @@ class Topology {
             };
             // internal node number as j
             Idx const math_group = [&]() {
-                Idx group = -1;
+                Idx group = disconnected;
                 // loop 3 way as indices n
                 for (size_t n = 0; n != 3; ++n) {
-                    if (i_status[n] != 0 && i_math[n].group != -1) {
+                    if (i_status[n] != 0 && i_math[n].group != disconnected) {
                         group = i_math[n].group;
                     }
                 }
                 return group;
             }();
             // skip if no math model connected
-            if (math_group == -1) {
-                assert(j_math.group == -1);
+            if (math_group == disconnected) {
+                assert(j_math.group == disconnected);
                 continue;
             }
             assert(i_status[0] || i_status[1] || i_status[2]);
@@ -465,10 +468,8 @@ class Topology {
         Idx size() const { return static_cast<Idx>(component_obj_idx.size()); }
         Idx2D find_math_object(Idx component_i) const { return objects_coupling[component_obj_idx[component_i]]; }
 
-        // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
-        IdxVector const& component_obj_idx;
-        std::vector<Idx2D> const& objects_coupling;
-        // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+        std::span<Idx const> component_obj_idx;
+        std::span<Idx2D const> objects_coupling;
     };
 
     // proxy class to find coupled branch in math model for sensor measured at from side, or at 1/2/3 side of branch3
@@ -496,12 +497,10 @@ class Topology {
             }
         }
 
-        // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
-        IdxVector const& sensor_obj_idx;
-        std::vector<MeasuredTerminalType> const& sensor_terminal_type;
-        std::vector<Idx2D> const& branch_coupling;
-        std::vector<Idx2DBranch3> const& branch3_coupling;
-        // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+        std::span<Idx const> sensor_obj_idx;
+        std::span<MeasuredTerminalType const> sensor_terminal_type;
+        std::span<Idx2D const> branch_coupling;
+        std::span<Idx2DBranch3 const> branch3_coupling;
     };
 
     // Couple one type of components (e.g. appliances or sensors)
@@ -579,8 +578,8 @@ class Topology {
                               [](MathModelTopology& topo) { topo.load_gen_type.resize(topo.n_load_gen()); });
         // assign load type
         for (auto const& [idx_math, load_gen_type] :
-             std::views::zip(std::as_const(comp_coup_.load_gen), std::as_const(comp_topo_.load_gen_type))) {
-            if (idx_math.group == -1) {
+             std::views::zip(by_const_ref(comp_coup_.load_gen), comp_topo_.load_gen_type)) {
+            if (idx_math.group == disconnected) {
                 continue;
             }
             math_topology_[idx_math.group].load_gen_type[idx_math.pos] = load_gen_type;
@@ -699,4 +698,4 @@ class Topology {
     }
 };
 
-} // namespace power_grid_model
+} // namespace power_grid_model::topology

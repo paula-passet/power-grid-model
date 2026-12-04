@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: Contributors to the Power Grid Model project <powergridm
 SPDX-License-Identifier: MPL-2.0
 -->
 
-[![Power Grid Model logo](https://raw.githubusercontent.com/PowerGridModel/.github/main/artwork/svg/color.svg)](#) <!-- markdownlint-disable-line first-line-h1 line-length no-empty-links -->
+[![Power Grid Model logo](https://raw.githubusercontent.com/PowerGridModel/.github/main/artwork/svg/color.svg)](#)
 
 [![PyPI version](https://badge.fury.io/py/power-grid-model.svg?no-cache)](https://badge.fury.io/py/power-grid-model)
 [![PyPI Downloads](https://static.pepy.tech/badge/power-grid-model)](https://pepy.tech/project/power-grid-model)
@@ -44,6 +44,8 @@ For various conversions to the power-grid-model, refer to the
 [power-grid-model-io](https://github.com/PowerGridModel/power-grid-model-io) repository.
 For an extended python interface to the the power-grid-model, refer to the
 [power-grid-model-ds](https://github.com/PowerGridModel/power-grid-model-ds) repository.
+For an officially supported set of AI agent skills to make optimal use of the power-grid-model, refer to the
+[power-grid-model-ai](https://github.com/PowerGridModel/power-grid-model-ai) repository.
 
 ```{note}
 Want to be updated on the latest news and releases? Subscribe to the Power Grid Model mailing list by sending an (empty)

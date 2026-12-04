@@ -13,6 +13,7 @@ from typing import Any, Literal, overload
 
 import numpy as np
 
+from power_grid_model._core._v2_compatibility import deprecate_positional_arguments as _deprecate_positional_arguments
 from power_grid_model._core.data_handling import (
     create_output_data,
     get_output_type,
@@ -40,6 +41,7 @@ from power_grid_model._core.dataset_definitions import (
     _str_to_component_type,
 )
 from power_grid_model._core.enum import (
+    CalculationInitialization,
     CalculationMethod,
     CalculationType,
     ComponentAttributeFilterOptions,
@@ -154,7 +156,12 @@ class PowerGridModel:
         instance._all_component_count = None
         return instance
 
-    def __init__(self, input_data: SingleDataset, system_frequency: float = 50.0):
+    @overload  # TODO(mgovers): v2: make this the only remaining overload
+    def __init__(self, input_data: SingleDataset, *, system_frequency: float = 50.0): ...
+    @overload  # TODO(mgovers): v2: remove this legacy overload
+    def __init__(self, input_data: SingleDataset, system_frequency: float): ...
+    @_deprecate_positional_arguments  # TODO(mgovers): v2: remove this compatibility
+    def __init__(self, input_data: SingleDataset, *, system_frequency: float = 50.0):
         """
         Initialize the model from an input data set.
 
@@ -197,7 +204,12 @@ class PowerGridModel:
         get_pgc().update_model(self._model, prepared_update.get_dataset_ptr())
         assert_no_error()
 
-    def get_indexer(self, component_type: ComponentTypeLike, ids: np.ndarray):
+    @overload  # TODO(mgovers): v2: make this the only remaining overload
+    def get_indexer(self, *, component_type: ComponentTypeLike, ids: np.ndarray): ...
+    @overload  # TODO(mgovers): v2: remove this legacy overload
+    def get_indexer(self, component_type: ComponentTypeLike, ids: np.ndarray): ...
+    @_deprecate_positional_arguments  # TODO(mgovers): v2: remove this compatibility
+    def get_indexer(self, *, component_type: ComponentTypeLike, ids: np.ndarray):
         """
         Get array of indexers given array of ids for component type.
 
@@ -281,6 +293,7 @@ class PowerGridModel:
         as_enum_value("calculation_method", CalculationMethod)
         as_enum_value("tap_changing_strategy", TapChangingStrategy)
         as_enum_value("short_circuit_voltage_scaling", ShortCircuitVoltageScaling)
+        as_enum_value("calculation_initialization", CalculationInitialization)
         as_enum_value("experimental_features", _ExperimentalFeatures)
 
         opt = Options()
@@ -297,6 +310,7 @@ class PowerGridModel:
 
     def _calculate_impl(  # noqa: PLR0913
         self,
+        *,
         calculation_type: CalculationType,
         symmetric: bool,
         update_data: Dataset | list[Dataset] | None,
@@ -377,6 +391,7 @@ class PowerGridModel:
         continue_on_batch_error: bool = False,
         decode_error: bool = True,
         tap_changing_strategy: TapChangingStrategy | str = TapChangingStrategy.disabled,
+        calculation_initialization: CalculationInitialization | str = CalculationInitialization.default,
         experimental_features: _ExperimentalFeatures | str = _ExperimentalFeatures.disabled,
     ) -> Dataset:
         calculation_type = CalculationType.power_flow
@@ -387,6 +402,7 @@ class PowerGridModel:
             max_iterations=max_iterations,
             calculation_method=calculation_method,
             tap_changing_strategy=tap_changing_strategy,
+            calculation_initialization=calculation_initialization,
             threading=threading,
             experimental_features=experimental_features,
         )
@@ -478,26 +494,13 @@ class PowerGridModel:
         error_tolerance: float = ...,
         max_iterations: int = ...,
         calculation_method: CalculationMethod | str = ...,
-        threading: int = ...,
-        output_component_types: None | set[ComponentTypeVar] | list[ComponentTypeVar] = ...,
-        continue_on_batch_error: bool = ...,
-        decode_error: bool = ...,
-        tap_changing_strategy: TapChangingStrategy | str = ...,
-    ) -> SingleRowBasedDataset: ...
-    @overload
-    def calculate_power_flow(
-        self,
-        *,
-        symmetric: bool = ...,
-        error_tolerance: float = ...,
-        max_iterations: int = ...,
-        calculation_method: CalculationMethod | str = ...,
         update_data: None = ...,
         threading: int = ...,
-        output_component_types: None | set[ComponentTypeVar] | list[ComponentTypeVar] = ...,
+        output_component_types: set[ComponentTypeVar] | list[ComponentTypeVar] | None = ...,
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         tap_changing_strategy: TapChangingStrategy | str = ...,
+        calculation_initialization: CalculationInitialization | str = ...,
     ) -> SingleRowBasedDataset: ...
     @overload
     def calculate_power_flow(
@@ -513,6 +516,7 @@ class PowerGridModel:
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         tap_changing_strategy: TapChangingStrategy | str = ...,
+        calculation_initialization: CalculationInitialization | str = ...,
     ) -> SingleColumnarOutputDataset: ...
     @overload
     def calculate_power_flow(
@@ -528,6 +532,7 @@ class PowerGridModel:
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         tap_changing_strategy: TapChangingStrategy | str = ...,
+        calculation_initialization: CalculationInitialization | str = ...,
     ) -> SingleOutputDataset: ...
     @overload
     def calculate_power_flow(
@@ -539,10 +544,11 @@ class PowerGridModel:
         calculation_method: CalculationMethod | str = ...,
         update_data: BatchDataset | list[BatchDataset] = ...,
         threading: int = ...,
-        output_component_types: None | set[ComponentTypeVar] | list[ComponentTypeVar] = ...,
+        output_component_types: set[ComponentTypeVar] | list[ComponentTypeVar] | None = ...,
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         tap_changing_strategy: TapChangingStrategy | str = ...,
+        calculation_initialization: CalculationInitialization | str = ...,
     ) -> DenseBatchRowBasedOutputDataset: ...
     @overload
     def calculate_power_flow(
@@ -558,6 +564,7 @@ class PowerGridModel:
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         tap_changing_strategy: TapChangingStrategy | str = ...,
+        calculation_initialization: CalculationInitialization | str = ...,
     ) -> DenseBatchColumnarOutputDataset: ...
     @overload
     def calculate_power_flow(
@@ -573,6 +580,7 @@ class PowerGridModel:
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         tap_changing_strategy: TapChangingStrategy | str = ...,
+        calculation_initialization: CalculationInitialization | str = ...,
     ) -> DenseBatchOutputDataset: ...
     def calculate_power_flow(  # noqa: PLR0913
         self,
@@ -587,6 +595,7 @@ class PowerGridModel:
         continue_on_batch_error: bool = False,
         decode_error: bool = True,
         tap_changing_strategy: TapChangingStrategy | str = TapChangingStrategy.disabled,
+        calculation_initialization: CalculationInitialization | str = CalculationInitialization.default,
     ) -> Dataset:
         """
         Calculate power flow once with the current model attributes.
@@ -613,11 +622,11 @@ class PowerGridModel:
                     - key: Component type name to be updated in batch.
                     - value:
 
-                        - For homogeneous update batch (a 2D numpy structured array):
+                        - For dense (uniform) update batch (a 2D numpy structured array):
 
                             - Dimension 0: Each batch.
                             - Dimension 1: Each updated element per batch for this component type.
-                        - For inhomogeneous update batch (a dictionary containing two keys):
+                        - For sparse (non-uniform) update batch (a dictionary containing two keys)::
 
                             - indptr: A 1D numpy int64 array with length n_batch + 1. Given batch number k, the
                               update array for this batch is data[indptr[k]:indptr[k + 1]]. This is the concept of
@@ -650,8 +659,19 @@ class PowerGridModel:
             continue_on_batch_error (bool, optional):
                 Continue the program (instead of throwing error) if some scenarios fail.
                 You can still retrieve the errors and succeeded/failed scenarios via the batch_error.
+
+                **WARNING:** The output is unspecified for failing scenarios.
             decode_error (bool, optional):
                 Decode error messages to their derived types if possible.
+            calculation_initialization (an enumeration or string): The start of the Newton-Raphson iteration;
+                other calculation methods ignore it.
+
+                - default: The default initialization of the calculation method (linear for Newton-Raphson).
+                - linear: Start from a linear voltage guess, with loads and generators as constant admittances.
+                - flat: Every node at 1 p.u. with the source reference angle and its phase shift, source nodes at
+                  their reference voltage and voltage regulated nodes at their reference magnitude.
+                - average_source: Every node at the average reference voltage of all sources with its phase shift,
+                  as in the iterative current power flow.
 
         Returns:
             Dictionary of results of all components.
@@ -665,8 +685,10 @@ class PowerGridModel:
                         - Dimension 0: Each batch.
                         - Dimension 1: The result of each element for this component type.
 
+            **WARNING:** The output is unspecified for failing scenarios when continue_on_batch_error.
+
         Raises:
-            Exception: In case an error in the core occurs, an exception will be thrown.
+            Exception: In case an error in the core occurs and not continue_on_batch_error, an exception will be thrown.
         """
         return self._calculate_power_flow(
             symmetric=symmetric,
@@ -679,6 +701,7 @@ class PowerGridModel:
             continue_on_batch_error=continue_on_batch_error,
             decode_error=decode_error,
             tap_changing_strategy=tap_changing_strategy,
+            calculation_initialization=calculation_initialization,
         )
 
     @overload
@@ -691,7 +714,7 @@ class PowerGridModel:
         calculation_method: CalculationMethod | str = ...,
         update_data: None = ...,
         threading: int = ...,
-        output_component_types: None | set[ComponentTypeVar] | list[ComponentTypeVar] = ...,
+        output_component_types: set[ComponentTypeVar] | list[ComponentTypeVar] | None = ...,
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
     ) -> SingleRowBasedOutputDataset: ...
@@ -733,7 +756,7 @@ class PowerGridModel:
         calculation_method: CalculationMethod | str = ...,
         update_data: BatchDataset | list[BatchDataset] = ...,
         threading: int = ...,
-        output_component_types: None | set[ComponentTypeVar] | list[ComponentTypeVar] = ...,
+        output_component_types: set[ComponentTypeVar] | list[ComponentTypeVar] | None = ...,
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
     ) -> DenseBatchRowBasedOutputDataset: ...
@@ -800,11 +823,11 @@ class PowerGridModel:
                     - key: Component type name to be updated in batch.
                     - value:
 
-                        - For homogeneous update batch (a 2D numpy structured array):
+                        - For dense (uniform) update batch (a 2D numpy structured array):
 
                             - Dimension 0: Each batch.
                             - Dimension 1: Each updated element per batch for this component type.
-                        - For inhomogeneous update batch (a dictionary containing two keys):
+                        - For sparse (non-uniform) update batch (a dictionary containing two keys)::
 
                             - indptr: A 1D numpy int64 array with length n_batch + 1. Given batch number k, the
                               update array for this batch is data[indptr[k]:indptr[k + 1]]. This is the concept of
@@ -837,6 +860,8 @@ class PowerGridModel:
             continue_on_batch_error (bool, optional):
                 Continue the program (instead of throwing error) if some scenarios fail.
                 You can still retrieve the errors and succeeded/failed scenarios via the batch_error.
+
+                **WARNING:** The output is unspecified for failing scenarios.
             decode_error (bool, optional):
                 Decode error messages to their derived types if possible.
 
@@ -852,8 +877,10 @@ class PowerGridModel:
                         - Dimension 0: Each batch.
                         - Dimension 1: The result of each element for this component type.
 
+            **WARNING:** The output is unspecified for failing scenarios when continue_on_batch_error.
+
         Raises:
-            Exception: In case an error in the core occurs, an exception will be thrown.
+            Exception: In case an error in the core occurs and not continue_on_batch_error, an exception will be thrown.
         """
         return self._calculate_state_estimation(
             symmetric=symmetric,
@@ -874,7 +901,7 @@ class PowerGridModel:
         calculation_method: CalculationMethod | str = ...,
         update_data: None = ...,
         threading: int = ...,
-        output_component_types: None | set[ComponentTypeVar] | list[ComponentTypeVar] = ...,
+        output_component_types: set[ComponentTypeVar] | list[ComponentTypeVar] | None = ...,
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         short_circuit_voltage_scaling: ShortCircuitVoltageScaling | str = ...,
@@ -910,7 +937,7 @@ class PowerGridModel:
         calculation_method: CalculationMethod | str = ...,
         update_data: BatchDataset | list[BatchDataset] = ...,
         threading: int = ...,
-        output_component_types: None | set[ComponentTypeVar] | list[ComponentTypeVar] = ...,
+        output_component_types: set[ComponentTypeVar] | list[ComponentTypeVar] | None = ...,
         continue_on_batch_error: bool = ...,
         decode_error: bool = ...,
         short_circuit_voltage_scaling: ShortCircuitVoltageScaling | str = ...,
@@ -964,11 +991,11 @@ class PowerGridModel:
                     - key: Component type name to be updated in batch
                     - value:
 
-                        - For homogeneous update batch (a 2D numpy structured array):
+                        - For dense (uniform) update batch (a 2D numpy structured array):
 
                             - Dimension 0: each batch
                             - Dimension 1: each updated element per batch for this component type
-                        - For inhomogeneous update batch (a dictionary containing two keys):
+                        - For sparse (non-uniform) update batch (a dictionary containing two keys)::
 
                             - indptr: A 1D numpy int64 array with length n_batch + 1. Given batch number k, the
                               update array for this batch is data[indptr[k]:indptr[k + 1]]. This is the concept of
@@ -1001,6 +1028,8 @@ class PowerGridModel:
             continue_on_batch_error (bool, optional):
                 Continue the program (instead of throwing error) if some scenarios fail.
                 You can still retrieve the errors and succeeded/failed scenarios via the batch_error.
+
+                **WARNING:** The output is unspecified for failing scenarios.
             decode_error (bool, optional):
                 Decode error messages to their derived types if possible.
             short_circuit_voltage_scaling ({ShortCircuitVoltageSaling, str}, optional):
@@ -1018,8 +1047,11 @@ class PowerGridModel:
 
                         - Dimension 0: Each batch.
                         - Dimension 1: The result of each element for this component type.
+
+            **WARNING:** The output is unspecified for failing scenarios when continue_on_batch_error.
+
         Raises:
-            Exception: In case an error in the core occurs, an exception will be thrown.
+            Exception: In case an error in the core occurs and not continue_on_batch_error, an exception will be thrown.
         """
         return self._calculate_short_circuit(
             calculation_method=calculation_method,

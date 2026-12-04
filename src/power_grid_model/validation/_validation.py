@@ -10,12 +10,14 @@ Although all functions are 'public', you probably only need validate_input_data(
 """
 
 import copy
+import warnings
 from collections.abc import Sized as ABCSized
 from itertools import chain
-from typing import Literal
+from typing import Literal, overload
 
 import numpy as np
 
+from power_grid_model._core._v2_compatibility import deprecate_positional_arguments as _deprecate_positional_arguments
 from power_grid_model._core.dataset_definitions import (
     AttributeType as AT,
     ComponentType as CT,
@@ -27,6 +29,7 @@ from power_grid_model._core.power_grid_meta import power_grid_meta_data
 from power_grid_model._core.utils import (
     compatibility_convert_row_columnar_dataset as _compatibility_convert_row_columnar_dataset,
     convert_batch_dataset_to_batch_list as _convert_batch_dataset_to_batch_list,
+    get_comp_size as _get_comp_size,
 )
 from power_grid_model.data_types import BatchDataset, Dataset, SingleDataset
 from power_grid_model.enum import (
@@ -51,6 +54,7 @@ from power_grid_model.validation._rules import (
     all_greater_than_or_equal_to_zero as _all_greater_than_or_equal_to_zero,
     all_greater_than_zero as _all_greater_than_zero,
     all_in_valid_values as _all_in_valid_values,
+    all_less_or_equal as _all_less_or_equal,
     all_less_than as _all_less_than,
     all_not_two_values_equal as _all_not_two_values_equal,
     all_not_two_values_zero as _all_not_two_values_zero,
@@ -80,8 +84,17 @@ from power_grid_model.validation.errors import (
 from power_grid_model.validation.utils import _update_input_data
 
 
+@overload  # TODO(mgovers): v2: make this the only remaining overload
+def validate_input_data(
+    *, input_data: SingleDataset, calculation_type: CalculationType | None = None, symmetric: bool = True
+) -> list[ValidationError] | None: ...
+@overload  # TODO(mgovers): v2: remove this legacy overload
 def validate_input_data(
     input_data: SingleDataset, calculation_type: CalculationType | None = None, symmetric: bool = True
+) -> list[ValidationError] | None: ...
+@_deprecate_positional_arguments  # TODO(mgovers): v2: remove this compatibility
+def validate_input_data(
+    *, input_data: SingleDataset, calculation_type: CalculationType | None = None, symmetric: bool = True
 ) -> list[ValidationError] | None:
     """
     Validates the entire input dataset:
@@ -110,7 +123,7 @@ def validate_input_data(
     # A deep copy is made of the input data, since default values will be added in the validation process
     input_data_copy = copy.deepcopy(row_input_data)
 
-    assert_valid_data_structure(input_data_copy, DatasetType.input)
+    assert_valid_data_structure(data=input_data_copy, data_type=DatasetType.input)
 
     errors: list[ValidationError] = []
     errors += validate_required_values(input_data_copy, calculation_type, symmetric)
@@ -119,7 +132,24 @@ def validate_input_data(
     return errors or None
 
 
+@overload  # TODO(mgovers): v2: make this the only remaining overload
 def validate_batch_data(
+    *,
+    input_data: SingleDataset,
+    update_data: BatchDataset,
+    calculation_type: CalculationType | None = None,
+    symmetric: bool = True,
+) -> dict[int, list[ValidationError]] | None: ...
+@overload  # TODO(mgovers): v2: remove this legacy overload
+def validate_batch_data(
+    input_data: SingleDataset,
+    update_data: BatchDataset,
+    calculation_type: CalculationType | None = None,
+    symmetric: bool = True,
+) -> dict[int, list[ValidationError]] | None: ...
+@_deprecate_positional_arguments  # TODO(mgovers): v2: remove this compatibility
+def validate_batch_data(
+    *,
     input_data: SingleDataset,
     update_data: BatchDataset,
     calculation_type: CalculationType | None = None,
@@ -160,7 +190,7 @@ def validate_batch_data(
 
     # A deep copy is made of the input data, since default values will be added in the validation process
     input_data_copy = copy.deepcopy(row_input_data)
-    assert_valid_data_structure(input_data_copy, DatasetType.input)
+    assert_valid_data_structure(data=input_data_copy, data_type=DatasetType.input)
 
     input_errors: list[ValidationError] = list(validate_unique_ids_across_components(input_data_copy))
 
@@ -169,7 +199,13 @@ def validate_batch_data(
     errors = {}
     for batch, batch_update_data in enumerate(batch_data):
         row_update_data = _compatibility_convert_row_columnar_dataset(batch_update_data, None, DatasetType.update)
-        assert_valid_data_structure(row_update_data, DatasetType.update)
+        assert_valid_data_structure(data=row_update_data, data_type=DatasetType.update)
+        # A zero-width component is a no-op, regardless of whether the batch uses row or columnar data.
+        row_update_data = {
+            component: component_data
+            for component, component_data in row_update_data.items()
+            if _get_comp_size(component_data) > 0
+        }
         id_errors: list[IdNotInDatasetError | InvalidIdError] = validate_ids(row_update_data, input_data_copy)
 
         batch_errors = input_errors + id_errors
@@ -185,7 +221,12 @@ def validate_batch_data(
     return errors or None
 
 
-def assert_valid_data_structure(data: Dataset, data_type: DatasetType) -> None:
+@overload  # TODO(mgovers): v2: make this the only remaining overload
+def assert_valid_data_structure(*, data: Dataset, data_type: DatasetType) -> None: ...
+@overload  # TODO(mgovers): v2: remove this legacy overload
+def assert_valid_data_structure(data: Dataset, data_type: DatasetType) -> None: ...
+@_deprecate_positional_arguments  # TODO(mgovers): v2: remove this compatibility
+def assert_valid_data_structure(*, data: Dataset, data_type: DatasetType) -> None:
     """
     Checks if all component names are valid and if the data inside the component matches the required Numpy
     structured array as defined in the Power Grid Model meta data.
@@ -543,6 +584,7 @@ def validate_values(data: SingleDataset, calculation_type: CalculationType | Non
         _all_finite(
             data=data,
             exceptions={
+                CT.source: [AT.sk] if calculation_type != CalculationType.short_circuit else [],
                 CT.sym_power_sensor: [
                     AT.power_sigma,
                     AT.p_sigma,
@@ -601,6 +643,9 @@ def validate_values(data: SingleDataset, calculation_type: CalculationType | Non
 
         errors += validate_no_mixed_sensors_on_same_terminal(data)
 
+    if calculation_type == CalculationType.short_circuit and CT.source in data:
+        errors += _all_less_or_equal(data, CT.source, AT.sk, 1e50)
+
     if calculation_type in (None, CalculationType.short_circuit) and CT.fault in data:
         errors += validate_fault(data)
 
@@ -625,7 +670,6 @@ def validate_branch(data: SingleDataset, component: CT) -> list[ValidationError]
     errors = validate_base(data, component)
     errors += _all_valid_ids(data, component, AT.from_node, CT.node)
     errors += _all_valid_ids(data, component, AT.to_node, CT.node)
-    errors += _all_not_two_values_equal(data, component, AT.to_node, AT.from_node)
     errors += _all_boolean(data, component, AT.from_status)
     errors += _all_boolean(data, component, AT.to_status)
     return errors
@@ -642,19 +686,39 @@ def validate_line(data: SingleDataset) -> list[ValidationError]:
 def validate_asym_line(data: SingleDataset) -> list[ValidationError]:
     errors = validate_branch(data, CT.asym_line)
     errors += _all_greater_than_zero(data, CT.asym_line, AT.i_n)
-    required_fields = [
+    # Self (diagonal) impedances/capacitances of a physical conductor cannot be zero.
+    self_fields = [
         AT.r_aa,
-        AT.r_ba,
         AT.r_bb,
-        AT.r_ca,
-        AT.r_cb,
         AT.r_cc,
         AT.x_aa,
-        AT.x_ba,
         AT.x_bb,
+        AT.x_cc,
+    ]
+    # Mutual (off-diagonal) impedances/capacitances between conductors can be zero, e.g. when the conductors are
+    # sufficiently far apart or decoupled.
+    mutual_fields = [
+        AT.r_ba,
+        AT.r_ca,
+        AT.r_cb,
+        AT.x_ba,
         AT.x_ca,
         AT.x_cb,
-        AT.x_cc,
+    ]
+    # r_nn/x_nn (self neutral impedance) cannot be zero, unlike the other neutral fields below: the C++ core
+    # does not yet support a zero self neutral impedance.
+    self_neutral_fields = [
+        AT.r_nn,
+        AT.x_nn,
+    ]
+    # Mutual neutral-to-phase impedances can be zero, same as the other mutual fields above.
+    mutual_neutral_fields = [
+        AT.r_na,
+        AT.r_nb,
+        AT.r_nc,
+        AT.x_na,
+        AT.x_nb,
+        AT.x_nc,
     ]
     optional_r_matrix_fields = [
         AT.r_na,
@@ -668,19 +732,22 @@ def validate_asym_line(data: SingleDataset) -> list[ValidationError]:
         AT.x_nc,
         AT.x_nn,
     ]
-    required_c_matrix_fields = [
+    self_c_matrix_fields = [
         AT.c_aa,
-        AT.c_ba,
         AT.c_bb,
-        AT.c_ca,
-        AT.c_cb,
         AT.c_cc,
     ]
+    mutual_c_matrix_fields = [
+        AT.c_ba,
+        AT.c_ca,
+        AT.c_cb,
+    ]
+    required_c_matrix_fields = self_c_matrix_fields + mutual_c_matrix_fields
     c_fields = [AT.c0, AT.c1]
-    for field in (
-        required_fields + optional_r_matrix_fields + optional_x_matrix_fields + required_c_matrix_fields + c_fields
-    ):
+    for field in self_fields + self_neutral_fields + self_c_matrix_fields + c_fields:
         errors += _all_greater_than_zero(data, CT.asym_line, field)
+    for field in mutual_fields + mutual_neutral_fields + mutual_c_matrix_fields:
+        errors += _all_greater_than_or_equal_to_zero(data, CT.asym_line, field)
 
     errors += _no_strict_subset_missing(data, optional_r_matrix_fields + optional_x_matrix_fields, CT.asym_line)
     errors += _no_strict_subset_missing(data, required_c_matrix_fields, CT.asym_line)
@@ -1101,6 +1168,8 @@ def validate_voltage_regulator(data: SingleDataset) -> list[ValidationError]:
     errors += _all_unique(data, CT.voltage_regulator, AT.regulated_object)
     errors += _all_greater_than_zero(data, CT.voltage_regulator, AT.u_ref)
     errors += validate_same_u_ref_per_node_voltage_regulator(data)
+    errors += validate_compatible_load_gen_type(data)
+    errors += _all_greater_or_equal(data, CT.voltage_regulator, AT.q_max, f"{AT.q_min}")
     return errors
 
 
@@ -1159,6 +1228,35 @@ def validate_same_u_ref_per_node_voltage_regulator(
     return errors
 
 
+def validate_compatible_load_gen_type(data: SingleDataset) -> list[ValidationError]:
+    """Ensure that the regulated object of a voltage regulator is of type const_power."""
+    errors: list[ValidationError] = []
+    if CT.voltage_regulator in data:
+        vr_data = data[CT.voltage_regulator]
+        if vr_data.size != 0:
+            regulator_ids = vr_data[AT.id]
+            appliance_ids = vr_data[AT.regulated_object]
+
+            for appliance_id, regulator_id in zip(appliance_ids, regulator_ids):
+                # check if the regulated object is of type const_power
+                for component_type in [CT.sym_gen, CT.asym_gen, CT.sym_load, CT.asym_load]:
+                    if component_type in data:
+                        component_data = data[component_type]
+                        for idx, comp_id in enumerate(component_data[AT.id]):
+                            if comp_id == appliance_id:
+                                comp_type = component_data[AT.type][idx]
+                                if comp_type != LoadGenType.const_power:
+                                    errors.append(
+                                        InvalidVoltageRegulationError(
+                                            CT.voltage_regulator,
+                                            AT.regulated_object,
+                                            [regulator_id],
+                                        )
+                                    )
+
+    return errors
+
+
 def _init_node_u_ref_from_sources(data: SingleDataset):
     """Initialize a mapping of node IDs to u_ref values defined by sources connected to those nodes.
     Multiple sources connected to the same node are possible and the resulting u_ref is effectively
@@ -1210,6 +1308,8 @@ def validate_generic_voltage_sensor(data: SingleDataset, component: CT) -> list[
 def validate_generic_power_sensor(data: SingleDataset, component: CT) -> list[ValidationError]:
     errors = validate_base(data, component)
     errors += _all_greater_than_zero(data, component, AT.power_sigma)
+    errors += _all_greater_than_zero(data, component, AT.p_sigma)
+    errors += _all_greater_than_zero(data, component, AT.q_sigma)
     errors += _all_valid_enum_values(data, component, AT.measured_terminal_type, MeasuredTerminalType)
     errors += _all_valid_ids(
         data,
@@ -1303,13 +1403,15 @@ def validate_generic_power_sensor(data: SingleDataset, component: CT) -> list[Va
         ref_components=CT.three_winding_transformer,
         measured_terminal_type=MeasuredTerminalType.branch3_3,
     )
-    errors += _all_valid_ids(
-        data,
-        component,
-        field=AT.measured_object,
-        ref_components=CT.node,
-        measured_terminal_type=MeasuredTerminalType.node,
-    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=DeprecationWarning)
+        errors += _all_valid_ids(
+            data,
+            component,
+            field=AT.measured_object,
+            ref_components=CT.node,
+            measured_terminal_type=MeasuredTerminalType.node,
+        )
     if component in (CT.sym_power_sensor, CT.asym_power_sensor):
         errors += _valid_p_q_sigma(data, component)
 
