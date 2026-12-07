@@ -15,6 +15,9 @@ In this repository there are three builds:
   targets:
   * A dynamic library (`.dll` on Windows, `.so` on Linux, or `.dylib` on macOS) with a stable pure C API/ABI which can
     be used by any application (enabled by default).
+  * A dynamic library `power_grid_model_cli_backend` with a public C header exposing the `PGM_cli_main` entry point
+    (enabled by default).
+  * An experimental `power-grid-model` command-line executable (enabled by default).
   * An install target that installs the package containing the dynamic library (enabled by default).
   * Native C++ unit tests.
   * C API tests.
@@ -111,6 +114,7 @@ Manual installation is only required for standalone CMake builds.
 | [eigen3](https://eigen.tuxfamily.org/)                              | Installed automatically              | CMake needs to be able find `eigen3`        | header-only | [Mozilla Public License, version 2.0](https://www.mozilla.org/en-US/MPL/2.0/)                                |
 | [nlohmann-json](https://github.com/nlohmann/json)                   | Installed automatically              | CMake needs to be able find `nlohmann_json` | header-only | [MIT](https://github.com/nlohmann/json/blob/develop/LICENSE.MIT)                                             |
 | [msgpack-cxx](https://github.com/msgpack/msgpack-c/tree/cpp_master) | Installed automatically              | CMake needs to be able find `msgpack-cxx`   | header-only | [Boost Software License - Version 1.0](https://github.com/msgpack/msgpack-c/blob/cpp_master/LICENSE_1_0.txt) |
+| [CLI11](https://github.com/CLIUtils/CLI11)                          | CMake needs to be able find `CLI11`  | CMake needs to be able find `CLI11`         | header-only | [BSD-3](https://github.com/CLIUtils/CLI11/blob/main/LICENSE)                                                 |
 | [doctest](https://github.com/doctest/doctest)                       | None                                 | CMake needs to be able find `doctest`       | header-only | [MIT](https://github.com/doctest/doctest/blob/master/LICENSE.txt)                                            |
 <!-- pyml enable line-length-->
 
@@ -170,7 +174,8 @@ self_test()
 
 If you are a C-API user of the library, you can build the CMake using all the default settings.
 You can specify a standard [CMAKE_BUILD_TYPE](https://cmake.org/cmake/help/latest/variable/CMAKE_BUILD_TYPE.html).
-This will only build the core C-API dynamic library.
+This will build the core C-API dynamic library, the `power_grid_model_cli_backend` library and the experimental
+`power-grid-model` command-line executable.
 
 ```shell
 cmake -DCMAKE_BUILD_TYPE=Release -B build/
@@ -209,6 +214,8 @@ In the developer build the following build targets (directories) are enabled:
 
 * `power_grid_model_c`: a dynamic library (`.so` on Linux, `.dylib` on macOS, `.dll` on Windows) with stable pure
   C API/ABI which can be used by any application.
+* `power_grid_model_cli_backend`: a dynamic library exposing the `PGM_cli_main` C entry point of the CLI.
+* `power_grid_model_cli`: the experimental `power-grid-model` command-line executable.
 * `tests/cpp_unit_tests_*`: (including subdirectories) the different unit test targets for the C++ core using the
   `doctest` framework.
 * `tests/cpp_validation_tests`: the validation test target using the `doctest` framework.
@@ -275,7 +282,7 @@ The recommended way to get the [C++ packages](#c) and `uv` is via [Homebrew](htt
 ```shell
 brew install \
     gdb gcovr lcov lld cmake ninja \
-    boost eigen nlohmann-json msgpack-cxx doctest uv
+    boost eigen nlohmann-json msgpack-cxx cli11 doctest uv
 ```
 
 Append the following lines into the file `${HOME}/.bashrc` (required for `scikit-build` for the Python installation):
@@ -357,7 +364,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 The recommended way to get [C++ packages](#c) is via `conda`. Open a miniforge console.
 
 ```shell
-conda create --yes -p C:\conda_envs\cpp_pkgs -c conda-forge libboost-headers eigen nlohmann_json msgpack-cxx doctest
+conda create --yes -p C:\conda_envs\cpp_pkgs -c conda-forge libboost-headers eigen nlohmann_json msgpack-cxx cli11 doctest
 ```
 
 ### Environment variables
@@ -435,7 +442,7 @@ In this section, an example is given for setup in macOS Tahoe and the project's 
 The recommended way to get the [C++ packages](#c) and `uv` is via [Homebrew](https://brew.sh):
 
 ```shell
-brew install ninja cmake boost eigen nlohmann-json msgpack-cxx doctest uv
+brew install ninja cmake boost eigen nlohmann-json msgpack-cxx cli11 doctest uv
 ```
 
 ### Environment variables
