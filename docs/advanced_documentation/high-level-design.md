@@ -39,6 +39,8 @@ The following library interfaces are currently included in the power-grid-model.
 | C API          | Stable       | Raw interface      | Shared object / DLL that contains the core implementation       | All programming languages with dynamic load support |
 | C headers      | Stable       | Exposition-only    | Exposition-only library using dynamic linking                   | C and C++                                           |
 | C++ headers    | Experimental | Wrapper            | Handles memory management and basic error handling              | C++                                                 |
+| CLI backend    | Experimental | N/A                | Shared library with a C header exposing `PGM_cli_main`          | C and C++                                           |
+| CLI            | Experimental | N/A                | Runs calculations on serialized datasets from the terminal      | Terminal users                                      |
 | Python library | Stable       | Feature-rich layer | Library with useful functions, conversions and extensive checks | Python                                              |
 
 Note that the Python library in turn also follows the pattern of a feature-rich library that uses a module-internal
