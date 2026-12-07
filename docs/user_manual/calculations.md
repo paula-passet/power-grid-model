@@ -134,8 +134,10 @@ prevented.
 ```
 
 ```{warning}
-At the time of writing, the component [current sensor](./components.md#generic-current-sensor) is not supported in the
-calculation of [Newton-Raphson state estimation](#newton-raphson-state-estimation).
+At the time of writing, the component [current sensor](./components.md#generic-current-sensor) with global angle
+measurement type is not supported in the calculation of
+[Newton-Raphson state estimation](#newton-raphson-state-estimation).
+Current sensors with local angle measurement type are supported.
 ```
 
 ##### Necessary observability condition
@@ -776,7 +778,8 @@ at each bus are updated using ones from the previous iteration.
 The system error of the phase shift converges to zero.
 
 ```{note}
-Newton-Raphson state estimation does not support current measurements at this moment.
+Newton-Raphson state estimation supports current measurements with local angle measurement type.
+Current measurements with global angle measurement type are not supported at this moment.
 See also [this issue](https://github.com/PowerGridModel/power-grid-model/issues/765).
 ```
 
