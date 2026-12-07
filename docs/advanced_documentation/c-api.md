@@ -56,6 +56,36 @@ error during the creation and the error message.
 If you are calling the C API in multiple threads, each thread should have its own handle object created by
 `PGM_create_handle`.
 
+## Logger
+
+The C API provides opt-in diagnostic loggers through the opaque object `PGM_Logger`, declared in
+`power_grid_model_c/logger.h`.
+No logger is active by default.
+The logger output is non-conclusive and intended as debugging hints for advanced users.
+The type of logger is selected with `PGM_LoggerType`:
+
+- `PGM_logger_type_info`: captures timestamped text messages.
+- `PGM_benchmark_logger`: captures timing information per calculation phase.
+
+The lifecycle of a logger is as follows:
+
+1. Create a logger with `PGM_create_logger`.
+2. Register it to a handle with `PGM_register_logger`.
+3. Run calculations, then retrieve the output with `PGM_logger_get_output` (via a callback) or clear it with
+   `PGM_logger_clear_content`.
+4. Unregister it with `PGM_unregister_logger` (or `PGM_unregister_all_loggers`).
+5. Destroy it with `PGM_destroy_logger`.
+
+Multiple loggers of different types may be registered to the same handle.
+Registering the same logger to the same handle more than once, or unregistering a logger that is not registered,
+is a no-op.
+
+```{warning}
+Usage of a logger across multiple user threads (e.g., registered to several handles used on different threads) is not
+safe unless externally synchronized.
+Internal batch threads spawned by the calculation core are safe.
+```
+
 ## Calculation options
 
 To execute a power grid calculation you need to specify many options, e.g., maximum number of iterations, error
